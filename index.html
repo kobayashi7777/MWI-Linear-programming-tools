@@ -1,0 +1,1011 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>生产链耗时规划器</title>
+<style>
+:root{
+  --bg:#0d1117; --panel:#151b23; --panel2:#1b232d; --line:#26303c;
+  --txt:#e6edf3; --dim:#8b98a5; --dim2:#5f6b78;
+  --amber:#f2b544; --teal:#2dd4bf; --blue:#5aa7f7; --red:#f2737a;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{
+  background:radial-gradient(1200px 600px at 15% -10%,#1a2430 0%,var(--bg) 55%) no-repeat,var(--bg);
+  color:var(--txt);
+  font-family:"PingFang SC","Microsoft YaHei","Noto Sans SC",system-ui,-apple-system,"Segoe UI",sans-serif;
+  font-size:14px;line-height:1.55;-webkit-font-smoothing:antialiased;
+}
+button{font-family:inherit;cursor:pointer;border:1px solid var(--line);background:var(--panel2);color:var(--txt);
+  border-radius:8px;padding:6px 12px;font-size:13px;transition:.15s}
+button:hover{border-color:#3b4a5a;background:#212b36}
+button.primary{background:linear-gradient(180deg,#f2b544,#dd9b25);color:#2a1d05;border-color:#e0a83c;font-weight:600}
+button.primary:hover{filter:brightness(1.07)}
+button.ghost{background:transparent}
+input,select{font-family:inherit;background:#0f151c;border:1px solid var(--line);color:var(--txt);
+  border-radius:7px;padding:6px 8px;font-size:13px;outline:none;transition:.15s}
+input:focus,select:focus{border-color:var(--amber);box-shadow:0 0 0 3px rgba(242,181,68,.12)}
+input[type=number]{-moz-appearance:textfield}
+input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+
+/* ===== 顶栏 ===== */
+.topbar{position:sticky;top:0;z-index:20;display:flex;align-items:center;justify-content:space-between;
+  gap:16px;padding:12px 22px;background:rgba(13,17,23,.86);backdrop-filter:blur(12px);
+  border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:10px;font-size:15px;font-weight:700;letter-spacing:.4px}
+.logo{display:grid;place-items:center;width:28px;height:28px;border-radius:8px;
+  background:linear-gradient(145deg,#f2b544,#c07f14);color:#161006;font-size:16px}
+.brand small{font-weight:400;font-size:12px;color:var(--dim2);letter-spacing:0}
+.tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.filebtn{position:relative;overflow:hidden;display:inline-flex;align-items:center;gap:6px;
+  border:1px solid var(--line);background:var(--panel2);border-radius:8px;padding:6px 12px;font-size:13px;cursor:pointer}
+.filebtn:hover{border-color:#3b4a5a;background:#212b36}
+
+/* ===== 布局 ===== */
+.layout{display:grid;grid-template-columns:368px minmax(0,1fr);gap:18px;padding:18px 22px 60px;align-items:start}
+@media(max-width:1080px){.layout{grid-template-columns:1fr}}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.panel-head{display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:13px 16px;border-bottom:1px solid var(--line);background:linear-gradient(180deg,#1a222c,#151b23)}
+.panel-head h2{font-size:13px;font-weight:600;letter-spacing:1.2px;color:var(--dim);text-transform:uppercase}
+.hint{font-size:12px;color:var(--dim2)}
+
+/* ===== 动作卡 ===== */
+.action-list{padding:12px;display:flex;flex-direction:column;gap:10px;max-height:none}
+.ac{border:1px solid var(--line);border-radius:11px;background:var(--panel2);padding:11px 12px;transition:.15s}
+.ac:hover{border-color:#33414f}
+.ac-head{display:flex;align-items:center;gap:8px;margin-bottom:9px}
+.ac-idx{display:grid;place-items:center;width:22px;height:22px;flex:0 0 22px;border-radius:6px;
+  background:#0f151c;border:1px solid var(--line);color:var(--amber);font-size:11px;font-weight:600}
+.ac-name{flex:1;min-width:0;font-weight:600;font-size:14px;background:transparent;border-color:transparent;
+  padding:4px 6px}
+.ac-name:hover{background:#0f151c;border-color:var(--line)}
+.del{width:26px;height:26px;flex:0 0 26px;padding:0;display:grid;place-items:center;color:var(--dim2);
+  border-color:transparent;background:transparent;font-size:15px;border-radius:6px}
+.del:hover{color:var(--red);background:rgba(242,115,122,.1);border-color:rgba(242,115,122,.3)}
+
+.fields{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:9px}
+.field{display:flex;flex-direction:column;gap:3px;min-width:0}
+.field span{font-size:11px;color:var(--dim2);letter-spacing:.3px}
+.field .row{display:flex;align-items:center;gap:4px}
+.field input{width:100%;min-width:0}
+.field .row input.u{flex:1;min-width:0}
+.field .unit{font-size:11px;color:var(--dim2);flex:0 0 auto}
+.times{font-size:12px;color:var(--dim2)}
+.times b{color:var(--teal);font-weight:600}
+
+.io-label{display:flex;align-items:center;justify-content:space-between;margin:6px 0 5px}
+.io-label span{font-size:11px;color:var(--dim2);letter-spacing:.5px}
+.inputs{display:flex;flex-direction:column;gap:5px}
+.in-row{display:flex;align-items:center;gap:5px}
+.in-row .tag{font-size:11px;color:var(--dim2);flex:0 0 auto;width:26px}
+.in-row input.item{flex:1;min-width:0}
+.in-row input.qty{width:74px;text-align:center}
+.in-row .x{color:var(--dim2);font-size:11px;flex:0 0 auto}
+.mini{padding:2px 8px;font-size:11px;border-radius:6px;color:var(--dim)}
+.add-in{margin-top:6px}
+.empty{padding:34px 16px;text-align:center;color:var(--dim2);font-size:13px;line-height:1.9}
+
+/* ===== 结果区 ===== */
+.target-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:13px 16px;
+  border-bottom:1px solid var(--line);background:linear-gradient(180deg,#1a222c,#151b23)}
+.target-bar label{font-size:12px;color:var(--dim);letter-spacing:.5px}
+.target-bar select{min-width:150px}
+.target-bar input{width:100px;text-align:center}
+.summary{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;padding:14px 16px}
+@media(max-width:1400px){.summary{grid-template-columns:repeat(2,1fr)}}
+.kpi{background:var(--panel2);border:1px solid var(--line);border-radius:11px;padding:11px 12px;position:relative;overflow:hidden}
+.kpi small{display:block;font-size:11px;color:var(--dim2);letter-spacing:.4px;margin-bottom:3px}
+.kpi b{display:block;font-size:19px;font-weight:700;letter-spacing:.2px;font-variant-numeric:tabular-nums}
+.kpi.big b{color:var(--amber);font-size:22px}
+.kpi.teal b{color:var(--teal)}
+.kpi.blue b{color:var(--blue)}
+.kpi em{font-style:normal;font-size:11px;color:var(--dim2);display:block;margin-top:2px}
+
+.sec{padding:0 16px 16px}
+.sec-title{display:flex;align-items:center;gap:8px;margin:8px 0 9px;font-size:12px;color:var(--dim);
+  letter-spacing:1px;text-transform:uppercase;font-weight:600}
+.sec-title::after{content:"";flex:1;height:1px;background:linear-gradient(90deg,var(--line),transparent)}
+
+.tbl-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:11px}
+table{width:100%;border-collapse:collapse;font-size:12.5px;white-space:nowrap}
+thead th{background:#101820;color:var(--dim2);font-weight:500;font-size:11.5px;letter-spacing:.5px;
+  text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);position:sticky;top:0}
+tbody td{padding:8px 10px;border-bottom:1px solid #1d262f;font-variant-numeric:tabular-nums}
+tbody tr:last-child td{border-bottom:none}
+tbody tr:hover td{background:#131b24}
+.num{text-align:right}
+.tagline{display:inline-block;padding:1px 7px;border-radius:999px;font-size:11px;border:1px solid var(--line);color:var(--dim)}
+.bottleneck{color:var(--amber);font-weight:600}
+td .nm{font-weight:600}
+td .sub{color:var(--dim2);font-size:11px;margin-left:5px}
+td .sub.by{display:block;margin-left:0;margin-top:1px}
+
+/* 甘特 */
+.gantt{display:flex;flex-direction:column;gap:7px;padding-top:4px}
+.g-row{display:grid;grid-template-columns:150px 1fr;gap:10px;align-items:center}
+.g-name{font-size:12px;color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right}
+.g-track{position:relative;height:20px;background:#101820;border-radius:6px;overflow:hidden;border:1px solid #1c2530}
+.g-bar{position:absolute;top:0;height:100%;border-radius:5px;min-width:3px;
+  background:linear-gradient(180deg,rgba(242,181,68,.95),rgba(202,142,26,.95));
+  box-shadow:0 0 12px rgba(242,181,68,.22);transition:.3s}
+.g-bar.hot{background:linear-gradient(180deg,#f2737a,#cf4d55);box-shadow:0 0 12px rgba(242,115,122,.28)}
+.g-axis{display:grid;grid-template-columns:150px 1fr;gap:10px;margin-top:2px}
+.g-ticks{display:flex;justify-content:space-between;font-size:10.5px;color:var(--dim2);font-variant-numeric:tabular-nums}
+
+/* 拓扑图 */
+.graph-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:8px 0 10px}
+.graph-head h3{font-size:12px;font-weight:600;letter-spacing:1px;color:var(--dim);text-transform:uppercase}
+.seg{display:flex;gap:0;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button{border:none;border-radius:0;padding:4px 12px;font-size:12px;background:transparent;color:var(--dim)}
+.seg button.on{background:rgba(242,181,68,.16);color:var(--amber);font-weight:600}
+.graph-wrap{overflow:auto;border:1px solid var(--line);border-radius:11px;background:
+  linear-gradient(#101820,#0e151c);padding:6px;max-height:560px}
+.graph-wrap svg{display:block;margin:0 auto}
+.gnode rect.box{fill:#151d26;stroke:#2b3742;stroke-width:1.2;transition:.15s}
+.gnode:hover rect.box{stroke:#f2b544}
+.gnode.crit rect.box{fill:rgba(242,181,68,.07);stroke:rgba(242,181,68,.6)}
+.gnode.base rect.box{fill:#121a22;stroke:#324049;stroke-dasharray:5 4}
+.gnode text{font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif;pointer-events:none}
+.gnode .nm{fill:#e6edf3;font-size:13px;font-weight:600}
+.gnode.crit .nm{fill:#ffd08a}
+.gnode .ln{fill:#8b98a5;font-size:11px}
+.gnode .ln2{fill:#5f6b78;font-size:10.5px}
+.gedge{fill:none;stroke:#33414f;stroke-width:1.5}
+.gedge.crit{stroke:rgba(242,181,68,.85);stroke-width:2}
+.glabel{fill:#6b7a88;font-size:10.5px;font-family:inherit}
+.legend{display:flex;flex-wrap:wrap;gap:14px;margin-top:9px;font-size:11.5px;color:var(--dim2)}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+.legend .l1{background:rgba(242,181,68,.5);border:1px solid #f2b544}
+.legend .l2{background:#151d26;border:1px solid #2b3742}
+.legend .l3{background:#121a22;border:1px dashed #324049}
+
+
+.io-label span:first-child{color:var(--dim2)}
+.outs{display:flex;flex-direction:column;gap:5px}
+.in-row .tag.main{color:var(--amber);border-color:rgba(242,181,68,.5);background:rgba(242,181,68,.1)}
+.coef-row{display:flex;flex-wrap:wrap;gap:6px 9px;margin-bottom:9px}
+.coef{display:flex;align-items:center;gap:4px;font-size:11px;color:var(--dim2)}
+.coef input{width:50px;text-align:center;padding:4px 4px;font-size:12px}
+.coef span{color:var(--dim2)}
+.in-row input.mod{width:38px;text-align:center;padding:4px 2px;font-size:11px;color:var(--amber)}
+.in-row .x.mini2{font-size:10.5px;color:var(--dim2)}
+
+/* 基础材料 */
+.mats{display:flex;flex-wrap:wrap;gap:7px}
+.mat{display:flex;align-items:center;gap:6px;background:var(--panel2);border:1px solid var(--line);
+  border-radius:8px;padding:5px 10px;font-size:12.5px}
+.mat b{color:var(--teal);font-variant-numeric:tabular-nums}
+.mat i{font-style:normal;color:var(--dim2);font-size:11px}
+.note{font-size:12px;color:var(--dim2);margin-top:8px;line-height:1.7}
+.warn{color:var(--amber)}
+.chain-path{font-size:12.5px;color:var(--dim);background:#101820;border:1px solid var(--line);
+  border-radius:9px;padding:9px 11px;line-height:1.9}
+.chain-path b{color:var(--amber);font-weight:600}
+::-webkit-scrollbar{width:9px;height:9px}
+::-webkit-scrollbar-thumb{background:#2a3642;border-radius:6px}
+::-webkit-scrollbar-track{background:transparent}
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="logo">⚙</span>
+    <span>生产链耗时规划器 <small>动作耗时 · 合成链总时长</small></span>
+  </div>
+  <div class="tools">
+    <button id="btnSample">载入示例</button>
+    <button id="btnExport">导出 JSON</button>
+    <label class="filebtn">导入 JSON<input type="file" id="fileImport" accept=".json,application/json" hidden></label>
+    <button id="btnClear" class="ghost">清空</button>
+  </div>
+</header>
+
+<main class="layout">
+  <!-- ===== 左：动作库 ===== -->
+  <section class="panel">
+    <div class="panel-head">
+      <h2>生产动作库</h2>
+      <button id="btnAdd" class="primary">+ 新动作</button>
+    </div>
+    <div id="actionList" class="action-list"></div>
+  </section>
+
+  <!-- ===== 右：结果 ===== -->
+  <section class="panel">
+    <div class="target-bar">
+      <label for="targetSel">目标产物</label>
+      <select id="targetSel"></select>
+      <label for="targetQty">数量</label>
+      <input id="targetQty" type="number" min="1" step="1" value="20">
+      <div class="seg" id="modeSeg">
+        <button data-mode="serial" class="${state.mode !== 'parallel' ? 'on' : ''}">串行</button>
+        <button data-mode="parallel" class="${state.mode === 'parallel' ? 'on' : ''}">并行工位</button>
+      </div>
+      <span class="hint" id="targetHint"></span>
+    </div>
+    <div id="resultBody"></div>
+  </section>
+</main>
+
+<script>
+/* ================= 状态 ================= */
+const LS_KEY = 'chain-time-planner-v2';
+let uid = 1;
+const nid = () => 'a' + (uid++) + Math.random().toString(36).slice(2, 5);
+const num = (v, d) => { const n = parseFloat(v); return Number.isFinite(n) ? n : d; };
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const r2 = n => Math.round(n * 100) / 100;
+const r3 = n => Math.round(n * 1000) / 1000;
+
+let state = {
+  actions: [],
+  target: { item: '', qty: 20 },
+  orient: 'h',
+  mode: 'serial'
+};
+
+/* 兼容旧结构：out -> outs */
+function normalizeAction(a) {
+  a.id = a.id || nid();
+  a.name = a.name || '未命名动作';
+  a.time = Math.max(0, num(a.time, 1));
+  a.machines = Math.max(1, Math.floor(num(a.machines, 1)));
+  a.eff = num(a.eff, 1) > 0 ? num(a.eff, 1) : 1;
+  if (!Array.isArray(a.outs)) {
+    a.outs = a.out ? [{ item: a.out.item || '', qty: num(a.out.qty, 1), gain: 1 }] : [{ item: '', qty: 1, gain: 1 }];
+  }
+  if (!a.outs.length) a.outs = [{ item: '', qty: 1, gain: 1 }];
+  a.outs.forEach(o => { o.item = o.item || ''; o.qty = num(o.qty, 0); o.gain = num(o.gain, 1) >= 0 ? num(o.gain, 1) : 1; });
+  if (!Array.isArray(a.inputs)) a.inputs = [];
+  a.inputs.forEach(i => { i.item = i.item || ''; i.qty = num(i.qty, 0); i.save = num(i.save, 1) >= 0 ? num(i.save, 1) : 1; });
+  delete a.out;
+  return a;
+}
+
+/* 实际产出量：基础产量 × 产物增益 × 动作效率 */
+const effOf = a => (num(a.eff, 1) > 0 ? num(a.eff, 1) : 1);
+const outEff = (a, o) => Math.max(num(o.qty, 0) * num(o.gain, 1) * effOf(a), 1e-9);
+const inEff = i => Math.max(num(i.qty, 0) * num(i.save, 1), 0);
+const primaryOf = a => a.outs[0];
+
+/* ================= 示例数据 ================= */
+function sample() {
+  uid = 1;
+  return {
+    target: { item: '符石腰带', qty: 1 },
+    actions: [
+      { id: nid(), name: '裁缝-符石腰带',  time: 14,  machines: 1,eff:1, out: { item: '符石腰带', qty: 1,gain: 1 }, inputs: [{ item: '永恒奶酪', qty: 500,save:0.9 },{ item: '龙皮革', qty: 500 ,save:0.9}] },
+      { id: nid(), name: '锻造-永恒奶酪',  time: 21.16,  machines: 1, out: { item: '永恒奶酪',   qty: 1 }, inputs: [{ item: '永恒牛奶', qty:2 ,save:0.9}] },
+      { id: nid(), name: '裁缝-龙皮革',  time: 21.16,  machines: 1, out: { item: '龙皮革',   qty: 1 }, inputs: [{ item: '龙皮', qty:2 ,save:0.9}] },
+      { id: nid(), name: '挤奶-永恒神圣奶牛',  time: 21.16,  machines: 1, out: { item: '永恒牛奶',   qty: 0.21434}, inputs: [] },
+    ]
+  };
+}
+
+/* ================= 计算 ================= */
+function producersMap() {
+  const m = {};
+  for (const a of state.actions) {
+    const it = (primaryOf(a).item || '').trim();
+    if (!it) continue;
+    if (!m[it]) m[it] = a;
+  }
+  return m;
+}
+
+function compute() {
+  const producers = producersMap();
+  const qty = Math.max(1, Math.floor(num(state.target.qty, 1)));
+  const target = (state.target.item || '').trim();
+  const res = {
+    ok: false, reason: '', makespan: 0, workTotal: 0,
+    rows: [], baseMats: [], path: [], cycles: false, target, qty,
+    byproducts: [], credited: {}, leftover: []
+  };
+  if (!state.actions.length) { res.reason = '先添加至少一个生产动作'; return res; }
+  if (!target) { res.reason = '请选择目标产物'; return res; }
+  if (!producers[target]) { res.reason = '没有动作产出「' + target + '」，请检查产出字段'; return res; }
+
+  // 拓扑排序（依赖在前）
+  const order = [];
+  const seen = {};
+  let cycles = false;
+  (function visit(item, depth) {
+    if (seen[item] === 1) return;
+    if (seen[item] === 0 || depth > 60) { cycles = true; return; }
+    seen[item] = 0;
+    const p = producers[item];
+    if (p) for (const inp of p.inputs) {
+      const it = (inp.item || '').trim();
+      if (it) visit(it, depth + 1);
+    }
+    seen[item] = 1;
+    order.push(item);
+  })(target, 0);
+  res.cycles = cycles;
+
+  // 需求展开 + 副产物抵扣：迭代到稳定（副产物供给 → 抵扣同物品需求 → 批次变化 → 副产物变化）
+  const orderRev = order.slice().reverse();
+  let supply = {};      // 副产物可用量
+  let crafts = {};      // 动作 -> 批次
+  let demand = {};      // 各物品毛需求
+  let credit = {};      // 各物品被抵扣量
+  for (let iter = 0; iter < 15; iter++) {
+    demand = {}; crafts = {}; credit = {};
+    demand[target] = qty;
+    for (const item of orderRev) {
+      const need = demand[item] || 0;
+      const use = Math.min(need, supply[item] || 0);
+      credit[item] = use;
+      const net = Math.max(0, need - use);
+      const p = producers[item];
+      if (!p || net <= 0) continue;
+      const n = Math.ceil(net / outEff(p, primaryOf(p)) - 1e-9);
+      crafts[p.id] = (crafts[p.id] || 0) + n;
+      for (const inp of p.inputs) {
+        const it = (inp.item || '').trim();
+        if (!it) continue;
+        demand[it] = (demand[it] || 0) + n * inEff(inp);
+      }
+    }
+    const next = {};
+    for (const a of state.actions) {
+      const n = crafts[a.id] || 0;
+      if (!n) continue;
+      for (const o of a.outs.slice(1)) {
+        const it = (o.item || '').trim();
+        if (!it) continue;
+        next[it] = (next[it] || 0) + n * outEff(a, o);
+      }
+    }
+    const same = JSON.stringify(next) === JSON.stringify(supply);
+    supply = next;
+    if (same) break;
+  }
+
+  // 时间推演：正拓扑，前置先完工
+  const serial = state.mode !== 'parallel';
+  const finishOf = {};
+  const rows = [];
+  let cursor = 0;
+  for (const item of order) {
+    const p = producers[item];
+    if (!p) continue;
+    const n = crafts[p.id] || 0;
+    if (!n) continue;
+    const t = Math.max(0, num(p.time, 0));
+    const m = serial ? 1 : Math.max(1, Math.floor(num(p.machines, 1)));
+    const work = n * t;
+    const wall = serial ? work : work / m;
+    let start = 0;
+    if (serial) {
+      start = cursor;
+    } else {
+      for (const inp of p.inputs) {
+        const it = (inp.item || '').trim();
+        const f = finishOf[it];
+        if (f != null && f > start) start = f;
+      }
+    }
+    const fin = start + wall;
+    if (serial) cursor = fin;
+    finishOf[item] = fin;
+    rows.push({
+      action: p, item, n, t, m, work, wall, start, finish: fin,
+      outQty: outEff(p, primaryOf(p)),
+      byOut: p.outs.slice(1).filter(o => (o.item || '').trim()).map(o => ({ item: o.item.trim(), qty: n * outEff(p, o) }))
+    });
+  }
+
+  const makespan = serial ? cursor : (rows.length ? Math.max(...rows.map(r => r.finish)) : 0);
+  const workTotal = rows.reduce((s, r) => s + r.work, 0);
+
+  // 关键路径
+  const byItem = {};
+  rows.forEach(r => byItem[r.item] = r);
+  let cur = rows.slice().sort((a, b) => b.finish - a.finish)[0];
+  const path = [];
+  const guard = new Set();
+  while (cur && !guard.has(cur.item)) {
+    guard.add(cur.item);
+    path.unshift(cur);
+    let prev = null;
+    for (const inp of cur.action.inputs) {
+      const it = (inp.item || '').trim();
+      if (byItem[it] && Math.abs(byItem[it].finish - cur.start) < 1e-6) { prev = byItem[it]; break; }
+    }
+    cur = prev;
+  }
+
+  // 基础材料（无生产者的物品，扣掉副产物抵扣）
+  const baseMats = [];
+  for (const it of Object.keys(demand)) {
+    if (producers[it]) continue;
+    const gross = demand[it] || 0;
+    const used = Math.min(gross, credit[it] || 0);
+    const netQty = Math.max(0, gross - used);
+    if (netQty > 0) baseMats.push({ item: it, qty: netQty, gross, credit: used });
+  }
+
+  // 副产物汇总
+  const byproducts = [];
+  for (const it of Object.keys(supply)) {
+    const made = supply[it];
+    const used = Math.min(made, demand[it] || 0);
+    byproducts.push({ item: it, made, used, left: Math.max(0, made - used) });
+  }
+
+  rows.sort((a, b) => a.start - b.start || b.wall - a.wall);
+  return Object.assign(res, { ok: true, makespan, workTotal, rows, baseMats, path, producers, byproducts, serial });
+}
+
+/* ================= 时间格式化 ================= */
+function fmt(sec) {
+  sec = Math.max(0, sec);
+  if (sec < 60) return (sec >= 10 ? Math.round(sec * 10) / 10 : Math.round(sec * 100) / 100) + ' 秒';
+  if (sec < 3600) {
+    const m = Math.floor(sec / 60), s = Math.round(sec % 60);
+    return m + ' 分' + (s ? ' ' + s + ' 秒' : '');
+  }
+  const h = Math.floor(sec / 3600), m = Math.round((sec % 3600) / 60);
+  return h + ' 时' + (m ? ' ' + m + ' 分' : '');
+}
+function short(sec) {
+  sec = Math.max(0, sec);
+  if (sec < 60) return (Math.round(sec * 10) / 10) + 's';
+  if (sec < 3600) return Math.floor(sec / 60) + 'm' + Math.round(sec % 60) + 's';
+  return Math.floor(sec / 3600) + 'h' + Math.round((sec % 3600) / 60) + 'm';
+}
+
+/* ================= 渲染：动作库 ================= */
+function renderActions() {
+  const box = document.getElementById('actionList');
+  if (!state.actions.length) {
+    box.innerHTML = '<div class="empty">还没有生产动作<br>点右上角「+ 新动作」，或先「载入示例」看看完整链路</div>';
+    return;
+  }
+  box.innerHTML = state.actions.map((a, i) => {
+    const outs = a.outs.map((o, j) => `
+      <div class="in-row" data-j="${j}">
+        <span class="tag ${j === 0 ? 'main' : ''}">${j === 0 ? '主' : '副'}</span>
+        <input class="item" data-f="outItem" data-j="${j}" value="${esc(o.item)}" placeholder="${j === 0 ? '主产物名' : '副产物名'}">
+        <span class="x">×</span>
+        <input class="qty" type="number" min="0" step="any" data-f="outQty" data-j="${j}" value="${esc(o.qty)}">
+        <span class="x mini2" title="产物增益系数：实际产出 = 基础产量 × 增益">增</span>
+        <input class="mod" type="number" min="0" step="any" data-f="outGain" data-j="${j}" value="${esc(o.gain)}" title="产物增益系数">
+        <button class="mini del-out" title="删除该产物">✕</button>
+      </div>`).join('');
+    const ins = a.inputs.map((inp, j) => `
+      <div class="in-row" data-i="${j}">
+        <span class="tag">耗</span>
+        <input class="item" data-f="inItem" data-i="${j}" value="${esc(inp.item)}" placeholder="原料名（留空=基础材料）">
+        <span class="x">×</span>
+        <input class="qty" type="number" min="0" step="any" data-f="inQty" data-i="${j}" value="${esc(inp.qty)}">
+        <span class="x mini2" title="原料节省系数：实际消耗 = 基础消耗 × 节省">省</span>
+        <input class="mod" type="number" min="0" step="any" data-f="inSave" data-i="${j}" value="${esc(inp.save)}" title="原料节省系数：0.9 = 只消耗 90%">
+        <button class="mini del-in" title="删除该原料">✕</button>
+      </div>`).join('');
+
+    const pOut = a.outs[0];
+    const pQty = outEff(a, pOut);
+    return `
+    <div class="ac" data-id="${a.id}">
+      <div class="ac-head">
+        <span class="ac-idx">${i + 1}</span>
+        <input class="ac-name" data-f="name" value="${esc(a.name)}" placeholder="动作名称，如 冶炼">
+        <button class="del" title="删除动作">✕</button>
+      </div>
+      <div class="coef-row">
+        <label class="coef">耗时<input type="number" min="0" step="any" data-f="time" value="${esc(a.time)}"><span>秒</span></label>
+        ${state.mode === 'parallel' ? `<label class="coef">工位<input type="number" min="1" step="1" data-f="machines" value="${esc(a.machines)}"><span>台</span></label>` : ''}
+        <label class="coef">效率<input type="number" min="0" step="any" data-f="eff" value="${esc(a.eff)}"><span>倍</span></label>
+      </div>
+      <div class="io-label"><span>产出（第一行为主产物，决定批次）</span><span class="times">单批总产出 <b>${r3(pQty)}</b></span></div>
+      <div class="outs">${outs}</div>
+      <button class="mini add-out">+ 添加产物</button>
+      <div class="io-label"><span>配方输入</span><span class="times">单批耗时 <b>${short(num(a.time, 0))}</b></span></div>
+      <div class="inputs">${ins || '<div class="hint" style="padding:2px 0">无输入（基础采集类动作）</div>'}</div>
+      <button class="mini add-in">+ 添加原料</button>
+    </div>`;
+  }).join('');
+}
+
+/* ================= 渲染：目标下拉 ================= */
+function renderTargetSelect() {
+  const sel = document.getElementById('targetSel');
+  const items = [];
+  for (const a of state.actions) {
+    const it = (primaryOf(a).item || '').trim();
+    if (it && items.indexOf(it) < 0) items.push(it);
+  }
+  if (!items.includes(state.target.item)) {
+    state.target.item = items.length ? items[items.length - 1] : '';
+  }
+  sel.innerHTML = items.length
+    ? items.map(it => `<option value="${esc(it)}"${it === state.target.item ? ' selected' : ''}>${esc(it)}</option>`).join('')
+    : '<option value="">（暂无产物）</option>';
+  document.getElementById('targetQty').value = state.target.qty;
+}
+
+/* ================= 渲染：拓扑图 ================= */
+function layoutGraph(r) {
+  const producers = r.producers || {};
+  const nodes = {};
+  const items = [];
+  const add = it => { if (!nodes[it]) { nodes[it] = { item: it, inputs: [] }; items.push(it); } };
+
+  r.rows.forEach(row => {
+    add(row.item);
+    const nd = nodes[row.item];
+    nd.kind = 'action';
+    nd.n = row.n; nd.t = row.t; nd.m = row.m; nd.wall = row.wall;
+    nd.outQty = row.outQty; nd.actionName = row.action.name || row.item;
+    nd.recipe = row.action.inputs.filter(x => (x.item || '').trim()).map(x => x.item + '×' + r3(inEff(x))).join('、');
+    nd.by = row.byOut;
+    nd.eff = effOf(row.action);
+  });
+  r.baseMats.forEach(m => {
+    add(m.item);
+    const nd = nodes[m.item];
+    nd.kind = 'base';
+    nd.qty = m.qty;
+  });
+
+  for (const it of items.slice()) {
+    const p = producers[it];
+    if (!p) continue;
+    for (const inp of p.inputs) {
+      const k = (inp.item || '').trim();
+      if (!k) continue;
+      if (!nodes[k]) add(k);
+      nodes[it].inputs.push({ item: k, qty: inEff(inp) });
+    }
+  }
+
+  const depth = {};
+  const visiting = {};
+  const depthOf = (it) => {
+    if (depth[it] != null) return depth[it];
+    if (visiting[it]) return 0;
+    const p = producers[it];
+    if (!p) { depth[it] = 0; return 0; }
+    visiting[it] = 1;
+    let mx = -1;
+    for (const inp of nodes[it].inputs) {
+      const d = depthOf(inp.item);
+      if (d > mx) mx = d;
+    }
+    delete visiting[it];
+    depth[it] = mx + 1 >= 1 ? mx + 1 : 0;
+    return depth[it];
+  };
+  items.forEach(depthOf);
+
+  const layers = [];
+  items.forEach(it => {
+    const d = depth[it];
+    if (!layers[d]) layers[d] = [];
+    layers[d].push(it);
+  });
+  const orderIdx = {};
+  layers.forEach((arr, li) => {
+    if (li > 0) {
+      arr.sort((a, b) => {
+        const avg = it => {
+          const ins = nodes[it].inputs.map(x => orderIdx[x.item]).filter(v => v != null);
+          return ins.length ? ins.reduce((s, v) => s + v, 0) / ins.length : 999;
+        };
+        return avg(a) - avg(b);
+      });
+    }
+    arr.forEach((it, i) => orderIdx[it] = i);
+  });
+
+  return { nodes, layers, depth };
+}
+
+function renderGraph(r) {
+  const orient = state.orient === 'v' ? 'v' : 'h';
+  const NW = 168, NH = 70;
+  const MAIN = orient === 'h' ? 70 : 54;
+  const CROSS = 16;
+  const PAD = 20;
+  const { nodes, layers } = layoutGraph(r);
+
+  const pos = {};
+  let W = 0, H = 0;
+  layers.forEach((arr, li) => {
+    arr.forEach((it, idx) => {
+      const x = orient === 'h' ? PAD + li * (NW + MAIN) : PAD + idx * (NW + CROSS);
+      const y = orient === 'h' ? PAD + idx * (NH + CROSS) : PAD + li * (NH + MAIN);
+      pos[it] = { x, y };
+      if (x + NW + PAD > W) W = x + NW + PAD;
+      if (y + NH + PAD > H) H = y + NH + PAD;
+    });
+  });
+
+  const critSet = new Set(r.path.map(p => p.item));
+  const critPair = new Set();
+  for (let i = 1; i < r.path.length; i++) critPair.add(r.path[i - 1].item + '>' + r.path[i].item);
+
+  let edges = '';
+  for (const it of Object.keys(nodes)) {
+    const p = pos[it];
+    for (const inp of nodes[it].inputs) {
+      const q = pos[inp.item];
+      if (!q) continue;
+      const crit = critPair.has(inp.item + '>' + it);
+      const cls = crit ? 'gedge crit' : 'gedge';
+      const marker = crit ? 'arrowC' : 'arrow';
+      let d, lx, ly;
+      if (orient === 'h') {
+        const x1 = q.x + NW, y1 = q.y + NH / 2, x2 = p.x, y2 = p.y + NH / 2;
+        const dx = Math.max(26, (x2 - x1) / 2);
+        d = `M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${y2} ${x2},${y2}`;
+        lx = (x1 + x2) / 2; ly = (y1 + y2) / 2 - 5;
+      } else {
+        const x1 = q.x + NW / 2, y1 = q.y + NH, x2 = p.x + NW / 2, y2 = p.y;
+        const dy = Math.max(22, (y2 - y1) / 2);
+        d = `M${x1},${y1} C${x1},${y1 + dy} ${x2},${y2 - dy} ${x2},${y2}`;
+        lx = (x1 + x2) / 2 + 7; ly = (y1 + y2) / 2 + 3;
+      }
+      edges += `<path class="${cls}" d="${d}" marker-end="url(#${marker})"/>`;
+      edges += `<text class="glabel" x="${lx}" y="${ly}">×${r3(inp.qty)}</text>`;
+    }
+  }
+
+  let ns = '';
+  for (const it of Object.keys(nodes)) {
+    const nd = nodes[it], p = pos[it];
+    if (!p) continue;
+    const crit = critSet.has(it);
+    const cls = 'gnode' + (crit ? ' crit' : '') + (nd.kind === 'base' ? ' base' : '');
+    let tip, lines;
+    if (nd.kind === 'base') {
+      tip = `${it}　基础材料　需求 ×${r2(nd.qty)}`;
+      lines = `<text class="nm" x="${p.x + 12}" y="${p.y + 27}">${esc(it)}</text>
+        <text class="ln" x="${p.x + 12}" y="${p.y + 47}">基础材料</text>
+        <text class="ln2" x="${p.x + 12}" y="${p.y + 63}">需求 ×${r2(nd.qty)}</text>`;
+    } else {
+      const by = nd.by && nd.by.length ? '\n副产：' + nd.by.map(b => b.item + '×' + r2(b.qty)).join('、') : '';
+      tip = `${nd.actionName}　产出 ${it} ×${nd.n} 批\n单批 ${nd.t}s　${r.serial ? '串行' : '并行 ' + nd.m + ' 台'}　占用 ${fmt(nd.wall)}　效率 ${nd.eff}×\n配方：${nd.recipe || '无输入'}${by}`;
+      const nm = nd.actionName.length > 11 ? nd.actionName.slice(0, 11) + '…' : nd.actionName;
+      lines = `<text class="nm" x="${p.x + 12}" y="${p.y + 25}">${esc(nm)}</text>
+        <text class="ln" x="${p.x + 12}" y="${p.y + 43}">${esc(it)}　×${nd.n} 批</text>
+        <text class="ln2" x="${p.x + 12}" y="${p.y + 60}">${short(nd.t)}/批 · 占用 ${short(nd.wall)}</text>`;
+    }
+    ns += `<g class="${cls}" data-item="${esc(it)}"><title>${esc(tip)}</title>
+      <rect class="box" x="${p.x}" y="${p.y}" width="${NW}" height="${NH}" rx="10"/>${lines}</g>`;
+  }
+
+  const svg = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" fill="#3a4756"/></marker>
+      <marker id="arrowC" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" fill="#f2b544"/></marker>
+    </defs>
+    ${edges}${ns}
+  </svg>`;
+
+  return `<div class="graph-wrap">${svg}</div>
+    <div class="legend">
+      <span><i class="l1"></i>关键路径（最晚完工链）</span>
+      <span><i class="l2"></i>普通动作</span>
+      <span><i class="l3"></i>基础材料（需外部准备）</span>
+      <span>边上 ×n 为实际单批消耗量；悬停节点看副产物与效率</span>
+    </div>`;
+}
+
+/* ================= 渲染：结果 ================= */
+function renderResults() {
+  const box = document.getElementById('resultBody');
+  const r = compute();
+  if (!r.ok) {
+    box.innerHTML = `<div class="empty">${esc(r.reason)}</div>`;
+    document.getElementById('targetHint').textContent = '';
+    return;
+  }
+  document.getElementById('targetHint').textContent = state.actions.length + ' 个动作';
+
+  const speedup = r.makespan > 0 ? (r.workTotal / r.makespan) : 0;
+  const totalBatches = r.rows.reduce((s, x) => s + x.n, 0);
+  const bottleneck = r.rows.slice().sort((a, b) => b.wall - a.wall)[0];
+  const maxFinish = r.makespan || 1;
+  const critSet = new Set(r.path.map(p => p.item));
+
+  const kpis = `
+  <div class="summary">
+    <div class="kpi big"><small>合成链总耗时</small><b>${fmt(r.makespan)}</b><em>${r.serial ? '逐个动作串行累加' : '关键路径长度（含并行）'}</em></div>
+    <div class="kpi teal"><small>${r.serial ? '总批次' : '累计工时'}</small><b>${r.serial ? totalBatches + ' 批' : fmt(r.workTotal)}</b><em>${r.serial ? '各动作执行次数合计' : '各动作耗时之和'}</em></div>
+    <div class="kpi blue"><small>${r.serial ? '动作种类' : '并行加速'}</small><b>${r.serial ? r.rows.length + ' 种' : speedup.toFixed(2) + '×'}</b><em>${r.serial ? '参与本链的动作数' : '工位带来的缩短倍数'}</em></div>
+    <div class="kpi"><small>瓶颈动作</small><b style="font-size:15px">${esc(bottleneck ? bottleneck.action.name || bottleneck.item : '—')}</b><em>占用 ${bottleneck ? fmt(bottleneck.wall) : '—'}</em></div>
+  </div>`;
+
+  const tableRows = r.rows.map((row, i) => {
+    const recipe = row.action.inputs.filter(x => (x.item || '').trim())
+      .map(x => esc(x.item) + '×' + r3(inEff(x))).join('，') || '—';
+    const isCrit = critSet.has(row.item);
+    const by = row.byOut.length ? `<span class="sub by">副产 ${row.byOut.map(b => esc(b.item) + '×' + r2(b.qty)).join('、')}</span>` : '';
+    const effTag = effOf(row.action) !== 1 ? `<span class="sub">效率 ${effOf(row.action)}×</span>` : '';
+    return `<tr>
+      <td class="num">${i + 1}</td>
+      <td><span class="nm ${isCrit ? 'bottleneck' : ''}">${esc(row.action.name || row.item)}</span>${isCrit ? '<span class="sub">关键路径</span>' : ''}${effTag}</td>
+      <td>${esc(row.item)}${by}</td>
+      <td><span class="tagline">${recipe}</span></td>
+      <td class="num">${row.n}</td>
+      <td class="num">${short(row.t)}</td>
+      <td class="num">${short(row.work)}</td>
+      ${r.serial ? '' : `<td class="num">${row.m} 台</td><td class="num">${short(row.wall)}</td>`}
+      <td class="num">${short(row.start)} → ${short(row.finish)}</td>
+    </tr>`;
+  }).join('');
+
+  const ganttRows = r.rows.map(row => {
+    const left = (row.start / maxFinish) * 100;
+    const width = Math.max((row.wall / maxFinish) * 100, 0.8);
+    const crit = critSet.has(row.item) ? ' crit' : '';
+    const hot = bottleneck && row.item === bottleneck.item ? ' hot' : '';
+    return `<div class="g-row">
+      <div class="g-name" title="${esc(row.action.name)}">${esc(row.action.name || row.item)}</div>
+      <div class="g-track"><div class="g-bar${crit}${hot}" style="left:${left}%;width:${width}%" title="${esc(row.item)} · ${fmt(row.wall)} · ${short(row.start)} → ${short(row.finish)}"></div></div>
+    </div>`;
+  }).join('');
+
+  const ticks = [0, 0.25, 0.5, 0.75, 1].map(p => `<span>${short(maxFinish * p)}</span>`).join('');
+
+  const mats = r.baseMats.length
+    ? `<div class="mats">${r.baseMats.map(m => `<div class="mat"><span>${esc(m.item)}</span><b>×${r3(m.qty)}</b>${m.credit > 0 ? `<i>毛需求 ${r3(m.gross)}，副产抵扣 ${r3(m.credit)}</i>` : ''}</div>`).join('')}</div>`
+    : '<div class="hint">全部由动作自产，无外部基础材料</div>';
+
+  const byHtml = r.byproducts.length
+    ? `<div class="mats">${r.byproducts.map(b => `<div class="mat"><span>${esc(b.item)}</span><b>×${r3(b.made)}</b><i>抵扣 ${r3(b.used)}${b.left > 0 ? '，富余 ' + r3(b.left) : ''}</i></div>`).join('')}</div>`
+    : '<div class="hint">本链没有副产物</div>';
+
+  const pathText = r.path.length
+    ? r.path.map(p => `<b>${esc(p.action.name || p.item)}</b> ×${p.n}`).join('　→　')
+    : '—';
+
+  box.innerHTML = kpis + `
+  <div class="sec">
+    <div class="sec-title">各动作耗时明细</div>
+    <div class="tbl-wrap">
+      <table>
+        <thead><tr>
+          <th>#</th><th>动作</th><th>产出</th><th>配方消耗</th><th class="num">批次</th>
+          <th class="num">单次耗时</th><th class="num">累计工时</th>${r.serial ? '' : '<th class="num">并行</th><th class="num">实际占用</th>'}<th class="num">起 → 止</th>
+        </tr></thead>
+        <tbody>${tableRows}</tbody>
+      </table>
+    </div>
+    ${r.cycles ? '<div class="note warn">⚠ 检测到配方循环依赖，循环部分的耗时为近似值。</div>' : ''}
+  </div>
+
+  <div class="sec">
+    <div class="graph-head">
+      <h3>合成链拓扑图</h3>
+      <div class="seg">
+        <button data-orient="h" class="${state.orient !== 'v' ? 'on' : ''}">横向</button>
+        <button data-orient="v" class="${state.orient === 'v' ? 'on' : ''}">纵向</button>
+      </div>
+    </div>
+    ${renderGraph(r)}
+  </div>
+
+  <div class="sec">
+    <div class="sec-title">时间轴（琥珀=关键路径 · 红=瓶颈动作）</div>
+    <div class="gantt">${ganttRows}</div>
+    <div class="g-axis"><div></div><div class="g-ticks">${ticks}</div></div>
+    <div class="chain-path" style="margin-top:12px">关键路径：${pathText}</div>
+  </div>
+
+  <div class="sec">
+    <div class="sec-title">基础材料需求</div>
+    ${mats}
+  </div>
+
+  <div class="sec">
+    <div class="sec-title">副产物产出与抵扣</div>
+    ${byHtml}
+    <div class="note">计算口径：实际单批产出 = 基础产量 × 产物增益 × 动作效率；实际单批消耗 = 基础消耗 × 节省系数。批次 = 向上取整（净需求 ÷ 主产物单批产出），净需求 = 毛需求 − 同物品副产物抵扣。串行模式（本游戏无并行）：总耗时 = Σ(批次 × 单次耗时)，动作按依赖顺序逐个执行；并行模式：实际占用 = 批次 × 单次耗时 ÷ 并行工位，总耗时 = 全链最晚完工时间。同一物品被多个动作产出时，默认取列表中第一个。</div>
+  </div>`;
+}
+
+/* ================= 总渲染 ================= */
+function renderAll() {
+  renderActions();
+  renderTargetSelect();
+  renderResults();
+  save();
+}
+function refreshResults() { renderTargetSelect(); renderResults(); save(); }
+
+function save() {
+  try { localStorage.setItem(LS_KEY, JSON.stringify(state)); } catch (e) {}
+}
+function load() {
+  try {
+    const raw = localStorage.getItem(LS_KEY);
+    if (!raw) return false;
+    const s = JSON.parse(raw);
+    if (!s || !Array.isArray(s.actions)) return false;
+    s.actions = s.actions.map(normalizeAction);
+    state = s;
+    if (!state.target) state.target = { item: '', qty: 20 };
+    if (state.orient !== 'v') state.orient = 'h';
+    if (state.mode !== 'parallel') state.mode = 'serial';
+    document.getElementById('targetQty').value = state.target.qty;
+    return true;
+  } catch (e) { return false; }
+}
+
+/* ================= 事件 ================= */
+document.getElementById('btnAdd').onclick = () => {
+  state.actions.push(normalizeAction({
+    id: nid(), name: '新动作', time: 5, machines: 1, eff: 1,
+    outs: [{ item: '', qty: 1, gain: 1 }], inputs: []
+  }));
+  renderAll();
+};
+
+document.getElementById('btnClear').onclick = () => {
+  if (!confirm('清空所有动作和结果？')) return;
+  state = { actions: [], target: { item: '', qty: 20 }, orient: state.orient, mode: state.mode };
+  renderAll();
+};
+
+document.getElementById('btnSample').onclick = () => {
+  const s = sample();
+  state = { actions: s.actions, target: s.target, orient: state.orient, mode: state.mode };
+  renderAll();
+};
+
+document.getElementById('btnExport').onclick = () => {
+  const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = '生产链配置_' + new Date().toISOString().slice(0, 10) + '.json';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+};
+
+document.getElementById('fileImport').onchange = e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  const rd = new FileReader();
+  rd.onload = () => {
+    try {
+      const s = JSON.parse(rd.result);
+      if (!s || !Array.isArray(s.actions)) throw new Error('格式不对');
+      state = {
+        actions: s.actions.map(normalizeAction),
+        target: s.target || { item: '', qty: 20 },
+        orient: state.orient,
+        mode: state.mode
+      };
+      renderAll();
+    } catch (err) { alert('导入失败：' + err.message); }
+  };
+  rd.readAsText(f);
+  e.target.value = '';
+};
+
+// 动作库：输入
+const list = document.getElementById('actionList');
+list.addEventListener('input', e => {
+  const card = e.target.closest('.ac');
+  if (!card) return;
+  const a = state.actions.find(x => x.id === card.dataset.id);
+  if (!a) return;
+  const f = e.target.dataset.f;
+  if (!f) return;
+  const v = e.target.value;
+  if (f === 'name') a.name = v;
+  else if (f === 'time') a.time = Math.max(0, num(v, 0));
+  else if (f === 'machines') a.machines = Math.max(1, Math.floor(num(v, 1)));
+  else if (f === 'eff') a.eff = num(v, 1) > 0 ? num(v, 1) : 1;
+  else if (f === 'outItem' || f === 'outQty' || f === 'outGain') {
+    const j = +e.target.dataset.j;
+    const o = a.outs[j];
+    if (o) {
+      if (f === 'outItem') o.item = v;
+      else if (f === 'outQty') o.qty = Math.max(0, num(v, 0));
+      else o.gain = Math.max(0, num(v, 1));
+    }
+  } else if (f === 'inItem' || f === 'inQty' || f === 'inSave') {
+    const i = +e.target.dataset.i;
+    const inp = a.inputs[i];
+    if (inp) {
+      if (f === 'inItem') inp.item = v;
+      else if (f === 'inQty') inp.qty = Math.max(0, num(v, 0));
+      else inp.save = Math.max(0, num(v, 1));
+    }
+  }
+  if (f === 'outItem') {
+    // 产出名变化可能影响目标下拉
+    const items = [];
+    for (const ac of state.actions) { const it = (primaryOf(ac).item || '').trim(); if (it && items.indexOf(it) < 0) items.push(it); }
+    const cur = state.target.item;
+    const sel = document.getElementById('targetSel');
+    sel.innerHTML = items.length ? items.map(it => `<option value="${esc(it)}"${it === cur ? ' selected' : ''}>${esc(it)}</option>`).join('') : '<option value="">（暂无产物）</option>';
+    if (!items.includes(cur)) { state.target.item = items.length ? items[items.length - 1] : ''; }
+  }
+  renderResults();
+  save();
+});
+
+list.addEventListener('click', e => {
+  const card = e.target.closest('.ac');
+  if (!card) return;
+  const id = card.dataset.id;
+  const a = state.actions.find(x => x.id === id);
+  if (!a) return;
+
+  if (e.target.classList.contains('del')) {
+    state.actions = state.actions.filter(x => x.id !== id);
+    renderAll();
+    return;
+  }
+  if (e.target.classList.contains('add-in')) {
+    a.inputs.push({ item: '', qty: 1, save: 1 });
+    renderActions(); renderResults(); save();
+    return;
+  }
+  if (e.target.classList.contains('add-out')) {
+    a.outs.push({ item: '', qty: 1, gain: 1 });
+    renderActions(); renderResults(); save();
+    return;
+  }
+  if (e.target.classList.contains('del-in')) {
+    a.inputs.splice(+e.target.closest('.in-row').dataset.i, 1);
+    renderActions(); renderResults(); save();
+    return;
+  }
+  if (e.target.classList.contains('del-out')) {
+    const j = +e.target.closest('.in-row').dataset.j;
+    if (a.outs.length <= 1) { alert('至少要保留一个产物'); return; }
+    a.outs.splice(j, 1);
+    renderAll();
+  }
+});
+
+// 目标设置
+document.getElementById('targetSel').onchange = e => {
+  state.target.item = e.target.value;
+  renderResults(); save();
+};
+document.getElementById('targetQty').oninput = e => {
+  state.target.qty = Math.max(1, Math.floor(num(e.target.value, 1)));
+  renderResults(); save();
+};
+
+// 串行/并行模式切换
+document.getElementById('modeSeg').addEventListener('click', e => {
+  const b = e.target.closest('[data-mode]');
+  if (!b) return;
+  state.mode = b.dataset.mode === 'parallel' ? 'parallel' : 'serial';
+  renderAll();
+});
+
+// 拓扑图方向切换
+document.getElementById('resultBody').addEventListener('click', e => {
+  const b = e.target.closest('[data-orient]');
+  if (!b) return;
+  state.orient = b.dataset.orient === 'v' ? 'v' : 'h';
+  renderResults(); save();
+});
+
+/* ================= 启动 ================= */
+if (!load()) {
+  const s = sample();
+  state = { actions: s.actions.map(normalizeAction), target: s.target, orient: 'h', mode: 'serial' };
+}
+renderAll();
+
+</script>
+</body>
+</html>
