@@ -105,3 +105,14 @@
 .frag-box span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dim)}
 .frag-box input{width:48px}
 .row-btns{display:flex;justify-content:flex-end;margin-top:8px}
+
+/* 数据源切换 */
+.datasrc{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--panel2);
+  border-radius:8px;padding:5px 10px;font-size:12px;color:var(--dim)}
+.datasrc select{background:transparent;border:0;color:var(--amber);font:inherit;font-weight:600;outline:none;cursor:pointer}
+.datasrc select option{background:#151b23;color:#e8eef5}
+
+/* 拓扑图工具栏（加工方向 / 横纵切换） */
+.topo-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:2px 0 8px}
+.topo-dir{font-size:11.5px;color:var(--dim2);letter-spacing:.3px}
+.topo-seg button{padding:3px 12px}

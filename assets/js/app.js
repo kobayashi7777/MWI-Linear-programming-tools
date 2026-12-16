@@ -86,7 +86,41 @@
     return (it && it.name) || fallback || last(hrid);
   }
 
+  // 把“用户输入的文字”换成真正的 hrid：支持 /items/xxx、xxx、中文名、英文名
+  function resolveItemKey(text) {
+    var s = String(text == null ? "" : text).trim();
+    if (!s) return "";
+    var map = idx.byHrid || {};
+    if (map[s]) return s;
+    var guess = s.charAt(0) === "/" ? s : "/items/" + s;
+    if (map[guess]) return guess;
+    var norm = function (v) { return String(v == null ? "" : v).replace(/\s+/g, "").toLowerCase(); };
+    var t = norm(s), hit = "";
+    (idx.list || []).some(function (it) {
+      if (norm(it.name) === t || norm(last(it.hrid)) === t) { hit = it.hrid; return true; }
+      return false;
+    });
+    return hit;
+  }
+
   // ---------------- 数据装载 ----------------
+  // 内置两套官方数据：测试服（含永恒牛奶等新物品）/ 正式服；可用 ?src=live 或下拉框切换
+  function dataSrc() {
+    var m = (location.search || "").match(/[?&]src=(test|live)/);
+    if (m) return m[1];
+    try {
+      var s = localStorage.getItem("mwi_data_src");
+      if (s === "live" || s === "test") return s;
+    } catch (e) {}
+    return "test";
+  }
+  var SRC_ZH = { test: "测试服", live: "正式服" };
+  var importedData = false;
+  function verText() {
+    var v = String(CLIENT.gameVersion || "?");
+    if (!/^v/i.test(v)) v = "v" + v;
+    return v + "（" + (importedData ? "导入数据" : SRC_ZH[dataSrc()] || "内置数据") + "）";
+  }
   function b64ToBytes(b64) {
     var bin = atob(b64), len = bin.length, out = new Uint8Array(len);
     for (var i = 0; i < len; i++) out[i] = bin.charCodeAt(i);
@@ -95,7 +129,8 @@
   async function inflateClient() {
     var plain = document.getElementById("client-json");
     if (plain && plain.textContent.trim()) return JSON.parse(plain.textContent);
-    var box = document.getElementById("client-gz");
+    var box = document.getElementById(dataSrc() === "live" ? "client-gz-live" : "client-gz");
+    if (!box || !box.textContent.trim()) box = document.getElementById("client-gz");
     if (!box) throw new Error("内置游戏数据缺失");
     var bytes = b64ToBytes(box.textContent.trim());
     if (typeof DecompressionStream === "function") {
@@ -136,11 +171,21 @@
   function loadConf() {
     var fromHash = readHashConf();
     if (fromHash) return normalizeConf(fromHash);
+    var c = null;
     try {
       var s = localStorage.getItem("mwi_planner_conf_v2");
-      if (s) return normalizeConf(JSON.parse(s));
+      if (s) c = normalizeConf(JSON.parse(s));
     } catch (e) {}
-    return normalizeConf(defaultConf());
+    if (!c) return normalizeConf(defaultConf());
+    // 旧版本默认「合成链树」并把它存进了配置；这里迁移一次，让老用户也默认看到拓扑图
+    try {
+      if (!localStorage.getItem("mwi_view_default_topo_v1")) {
+        c.view = "topo";
+        localStorage.setItem("mwi_view_default_topo_v1", "1");
+        localStorage.setItem("mwi_planner_conf_v2", JSON.stringify(c));
+      }
+    } catch (e) {}
+    return c;
   }
   function normalizeConf(c) {
     c = c || {};
@@ -151,7 +196,9 @@
       t.enh = Math.max(0, Math.min(20, Math.floor(num(t.enh, 0))));
     });
     c.loadouts = c.loadouts || {};
-    c.view = c.view === "topo" ? "topo" : "tree";
+    c.view = c.view === "tree" ? "tree" : "topo";
+    c.topo = c.topo || {};
+    c.topo.orient = c.topo.orient === "tb" ? "tb" : "lr";
     c.comm = c.comm || {};
     c.shrine = c.shrine || {};
     c.rooms = c.rooms || {};
@@ -418,6 +465,39 @@
         kids.push(child);
       });
     }
+    // 炼金分解 / 转化：原料是“每次行动消耗 N 件”，产出是“每次行动 M 件”，
+    // 两者都是按次行动的口径，直接相除就得到每件成品要几件原料（ICTime 只给了这两个字段）
+    if (bd && bd.kind === "alchemy" && node.depth < 30) {
+      var alcOut = num(bd.effectiveOutputCount, 0);
+      var alcSrc = bd.sourceItemHrid;
+      var srcPerAction = num(bd.sourceCount, 0);
+      if (alcOut > 0 && alcSrc) {
+        var alcStack = node.stack.concat([node.hrid]);
+        if (srcPerAction > 0) {
+          var srcNode = makeNode(alcSrc, (node.qty * srcPerAction) / alcOut, alcStack, node.key + "/src", node.depth + 1);
+          srcNode.perCraft = srcPerAction;
+          srcNode.inputSecondsPerItem = num(bd.sourceSecondsPerItem, srcNode.unit);
+          srcNode.share = node.unit > 0 ? (srcPerAction * srcNode.inputSecondsPerItem) / alcOut : 0;
+          srcNode.sharePercent = node.unit > 0 ? (srcNode.share / node.unit) * 100 : 0;
+          srcNode.inCycle = node.stack.indexOf(alcSrc) >= 0;
+          kids.push(srcNode);
+        }
+        if (bd.catalyst && bd.catalyst.itemHrid) {
+          var cUnit = unitOf(bd.catalyst.itemHrid);
+          var cPerAction = cUnit > 0 ? num(bd.catalyst.totalSeconds, 0) / cUnit : 0;
+          if (cPerAction > 0) {
+            var cQty = (node.qty * cPerAction) / alcOut;
+            var cNode = makeNode(bd.catalyst.itemHrid, cQty, alcStack, node.key + "/cat", node.depth + 1);
+            cNode.perCraft = cPerAction;
+            cNode.inputSecondsPerItem = cUnit;
+            cNode.share = node.unit > 0 ? (cPerAction * cUnit) / alcOut : 0;
+            cNode.sharePercent = node.unit > 0 ? (cNode.share / node.unit) * 100 : 0;
+            cNode.inCycle = node.stack.indexOf(bd.catalyst.itemHrid) >= 0;
+            kids.push(cNode);
+          }
+        }
+      }
+    }
     node.children = kids;
     return kids;
   }
@@ -456,7 +536,10 @@
       if (!seeded) seedExpanded(tree, 0);
       var share = null;
       try { share = API.getItemTimeShareBreakdown(hrid, enh); } catch (e) { share = null; }
-      results.push({ target: t, tree: tree, share: share, reason: reasonOf(hrid), enh: enh });
+      var known = !!(CLIENT.itemDetailMap && CLIENT.itemDetailMap[hrid]);
+      var reason = known ? reasonOf(hrid)
+        : "未找到物品「" + hrid + "」：请在左侧输入框的下拉候选里点一下选中（也可以直接填 /items/xxx 这种 hrid）";
+      results.push({ target: t, tree: tree, share: share, reason: reason, enh: enh, known: known });
     });
     seeded = true;
     var ms = performance.now() - t0;
@@ -512,6 +595,13 @@
   function renderTargets() {
     var wrap = $("#targetList");
     wrap.innerHTML = "";
+    // 历史配置/手输的名字在这里统一换成 hrid，避免“中文名当 hrid”算不出链
+    var repaired = false;
+    CONF.targets.forEach(function (t) {
+      var h = resolveItemKey(t.item);
+      if (h && h !== t.item) { t.item = h; repaired = true; }
+    });
+    if (repaired) saveConf();
     CONF.targets.forEach(function (t, i) {
       var row = el("div", "tgt-row");
       row.dataset.i = i;
@@ -532,9 +622,20 @@
         saveConf();
         scheduleCalc();
       }, function (v) {
-        t.item = v;
+        // 边打字边算：能认出来的立刻换成 hrid，认不出来先原样留着（卡片会提示未找到）
+        t.item = resolveItemKey(v) || v;
         saveConf();
         scheduleCalc();
+      });
+      // 失焦/回车后再兜一次：把整串文字彻底解析成 hrid，并把输入框正名
+      input.addEventListener("change", function () {
+        var h = resolveItemKey(input.value);
+        if (h) {
+          t.item = h;
+          input.value = itemName(h);
+          saveConf();
+          scheduleCalc();
+        }
       });
       var qty = el("input", "qty");
       qty.type = "number"; qty.min = "1"; qty.step = "1"; qty.value = t.qty;
@@ -886,7 +987,7 @@
   }
 
   // ---------------- 渲染：结果 ----------------
-  var viewMode = "tree";
+  var viewMode = "topo";
 
   function syncViewSeg() {
     var seg = $("#viewSeg");
@@ -905,7 +1006,7 @@
     try {
       var run = runAll();
       renderResults(box, run);
-      $("#statLine").textContent = "内核：ICTime 1.0.43 · 数据 v" + (CLIENT.gameVersion || "?") + " · " + Object.keys(CLIENT.itemDetailMap || {}).length + " 物品 · 计算 " + run.ms.toFixed(0) + " ms";
+      $("#statLine").textContent = "内核：ICTime 1.0.43 · 数据 " + verText() + " · " + Object.keys(CLIENT.itemDetailMap || {}).length + " 物品 · 计算 " + run.ms.toFixed(0) + " ms";
     } catch (e) {
       box.innerHTML = "";
       var b = el("div", "banner err", "计算失败：" + e.message);
@@ -917,16 +1018,40 @@
   function renderResults(box, run) {
     box.innerHTML = "";
     var root = el("div", "summary");
-    var totalUnit = 0, totalAll = 0;
-    run.results.forEach(function (r) { totalUnit += r.tree.unit; totalAll += r.tree.total; });
-    root.appendChild(kpi("单件耗时", fmtDur(run.results[0] ? run.results[0].tree.unit : 0), "", "目标物品（第一个）"));
-    root.appendChild(kpi("总耗时", fmtDur(totalAll), "big", "按数量累计"));
+    var totalAll = 0, craftsAll = 0;
+    run.results.forEach(function (r) {
+      totalAll += r.tree.total;
+      var bd = r.tree.bd || {};
+      if (bd.kind === "action" || bd.kind === "alchemy") {
+        var out = num(bd.effectiveOutputCount || bd.displayOutputCount, 1) || 1;
+        craftsAll += r.tree.qty / out;
+      }
+    });
+    root.appendChild(kpi("总耗时", fmtDur(totalAll), "big", "全部目标按数量累计（全链路）"));
     root.appendChild(kpi("目标数", String(run.results.length), "teal", "左侧可添加"));
+    root.appendChild(kpi("总行动次数", craftsAll > 0 ? fmtNum(craftsAll, craftsAll >= 100 ? 0 : 1) + " 次" : "—", "",
+      "各目标自身这一步要做几次，加在一起"));
     root.appendChild(kpi("计算耗时", run.ms.toFixed(0) + " ms", "blue", "内核实算"));
     box.appendChild(root);
 
-    run.results.forEach(function (r) {
-      box.appendChild(renderTargetCard(r));
+    // 多目标 + 拓扑视图：所有目标画在同一张图里（一张图一段）
+    var multiTopo = viewMode === "topo" && run.results.length > 1;
+    if (multiTopo) {
+      var gp = el("div", "panel");
+      var gh = el("div", "panel-head");
+      var gt = el("div", "", "");
+      gt.appendChild(el("span", "nm", "合成链拓扑（" + run.results.length + " 个目标 · 一张图）"));
+      gt.appendChild(el("span", "muted", "  同一物品合并 · 目标之间不连线"));
+      gh.appendChild(gt);
+      gp.appendChild(gh);
+      var gb = el("div", "panel-body");
+      gb.appendChild(buildTopoMulti(run.results));
+      gp.appendChild(gb);
+      box.appendChild(gp);
+    }
+
+    run.results.forEach(function (r, i) {
+      box.appendChild(renderTargetCard(r, multiTopo, run.results.length > 1 ? i : null));
     });
   }
 
@@ -938,12 +1063,14 @@
     return d;
   }
 
-  function renderTargetCard(r) {
+  function renderTargetCard(r, skipTopo, ord) {
     var card = el("div", "panel");
     var head = el("div", "panel-head");
     var title = el("div", "", "");
-    title.appendChild(el("span", "nm", r.tree.name));
-    title.appendChild(el("span", "muted", "  ×" + fmtNum(r.tree.qty, 2) + "  ·  " + last(r.tree.hrid)));
+    title.appendChild(el("span", "nm", (ord != null ? "目标 " + (ord + 1) + " · " : "") + r.tree.name));
+    title.appendChild(el("span", "muted", r.known === false
+      ? "  ×" + fmtNum(r.tree.qty, 2) + "  ·  未找到该物品"
+      : "  ×" + fmtNum(r.tree.qty, 2) + "  ·  " + last(r.tree.hrid)));
     head.appendChild(title);
     var right = el("div", "head-right");
     if (r.enh > 0) right.appendChild(el("span", "chip enh", "强化 +" + r.enh));
@@ -960,6 +1087,7 @@
       var msg = r.enh > 0
         ? "ICTime 没有给出「" + r.tree.name + "」的强化方案" + (why ? "：" + why : "（缺少本体或材料的时间路径）")
         : "ICTime 没有给出这件物品的时间路径（可能是战斗掉落 / 精华 / 无配方物品）" + (why ? "：" + why : "");
+      if (r.known === false) { msg = why; hint = ""; }
       if (r.enh > 0) {
         var det = (CLIENT.itemDetailMap || {})[r.tree.hrid] || {};
         if (!(det.enhancementCosts && det.enhancementCosts.length)) {
@@ -970,13 +1098,22 @@
       body.appendChild(el("div", "banner err", msg + hint));
     }
 
+    // 物品没解析成 hrid（名字打错/没选中候选）：只给提示，不画一张全是“—”的空图
+    if (r.known === false) {
+      card.appendChild(body);
+      return card;
+    }
+
     if (r.share && r.share.entries && r.share.entries.length) {
       body.appendChild(secTitle("技能时间占比"));
       body.appendChild(shareBar(r.share.entries, r.share.totalSeconds));
     }
 
-    if (viewMode === "topo") {
-      body.appendChild(secTitle("合成链拓扑（同一物品合并 · 从左到右为加工方向 · 悬停高亮上下游）"));
+    if (skipTopo) {
+      // 拓扑已经合并到上面那张总图里了
+    } else if (viewMode === "topo") {
+      body.appendChild(secTitle("合成链拓扑（同一物品合并 · 加工方向 " +
+        (topoOrient() === "lr" ? "左 → 右" : "上 → 下") + " · 悬停高亮上下游）"));
       body.appendChild(buildTopo(r.tree));
     } else {
       body.appendChild(secTitle("合成链（每一层都是 ICTime 的实际配方）"));
@@ -1179,6 +1316,8 @@
       var rows = [];
       rows.push(["行动耗时", fmtDur(num(bd.actionSeconds)) + " / 次"]);
       rows.push(["每次产出", fmtNum(outCount, 3) + " 件"]);
+      rows.push(["产出算式", "基础 " + fmtNum(num(bd.displayOutputCount, 1), 2) + " × 效率倍率 " +
+        fmtNum(1 + num(bd.efficiencyFraction, 0), 3) + " = " + fmtNum(outCount, 3) + " 件"]);
       rows.push(["行动速度加成", "+" + (num(bd.actionSpeedFraction) * 100).toFixed(1) + "%"]);
       rows.push(["效率加成", "+" + (num(bd.efficiencyFraction) * 100).toFixed(1) + "%"]);
       if (num(bd.quantityFraction) > 0) rows.push(["产量加成", "+" + (num(bd.quantityFraction) * 100).toFixed(1) + "%"]);
@@ -1221,9 +1360,16 @@
         add(itemName(r.itemHrid), "×" + fmtNum(num(r.expectedCount), 2) + (num(r.totalSeconds) ? " · " + fmtDur(num(r.totalSeconds)) : ""));
       });
     } else if (bd.kind === "alchemy") {
-      add("炼金模式", bd.alchemyMode || "");
+      add("炼金模式", bd.alchemyMode === "transmute" ? "转化" : "分解");
       add("成功概率", pct(num(bd.successChance)));
-      if (bd.sourceItemHrid) add("原料", itemName(bd.sourceItemHrid) + " ×" + fmtNum(num(bd.sourceCount), 2));
+      if (bd.sourceItemHrid) {
+        add("每次行动耗料", itemName(bd.sourceItemHrid) + " ×" + fmtNum(num(bd.sourceCount), 2));
+        if (num(bd.effectiveOutputCount) > 0) {
+          add("每件成品耗料", itemName(bd.sourceItemHrid) + " ×" + fmtNum(num(bd.sourceCount) / num(bd.effectiveOutputCount), 4));
+        }
+      }
+      if (num(bd.effectiveOutputCount) > 0) add("每次产出", fmtNum(num(bd.effectiveOutputCount), 3) + " 件");
+      if (bd.catalyst && bd.catalyst.itemHrid) add("催化剂", itemName(bd.catalyst.itemHrid) + " · " + fmtDur(num(bd.catalyst.totalSeconds)) + " / 次");
       add("行动耗时", fmtDur(num(bd.actionSeconds)) + " / 次");
     } else if (bd.kind === "gem_transmute" || bd.kind === "sunstone") {
       add("成功概率", pct(num(bd.success)));
@@ -1313,12 +1459,15 @@
         rec = {
           key: k, hrid: node.hrid, name: node.name, depth: depth, layer: depth,
           unit: node.unit, qty: node.qty, bd: node.bd, node: node, idx: nodes.length,
+          chain: 0, kidsSum: 0,
         };
         map[k] = rec; nodes.push(rec);
       } else {
         rec.qty += node.qty;
         if (depth > rec.layer) rec.layer = depth;
       }
+      rec.chain += node.total;                  // 全链路合计：unit 本身已是含下游的累计值
+      if (parentKey && map[parentKey]) map[parentKey].kidsSum += node.total;
       if (parentKey) {
         var ek = parentKey + ">" + k;
         var e = edgeMap[ek];
@@ -1346,31 +1495,120 @@
     return "#5b6875";
   }
 
-  function buildTopo(root) {
-    var g = topoGraph(root);
-    var layers = {};
-    g.nodes.forEach(function (n) { (layers[n.layer] = layers[n.layer] || []).push(n); });
-    var maxLayer = 0;
-    Object.keys(layers).forEach(function (k) { maxLayer = Math.max(maxLayer, num(k)); });
-    var BW = 196, BH = 46, GX = 64, GY = 12;
-    var layerH = 0;
-    Object.keys(layers).forEach(function (k) { layerH = Math.max(layerH, layers[k].length * (BH + GY)); });
-    var H = Math.max(170, layerH + 44);
-    var W = 24 + (maxLayer + 1) * (BW + GX);
-    var color = {};
-    g.nodes.forEach(function (n) { color[n.key] = topoColor(n); });
-    Object.keys(layers).forEach(function (k) {
-      var list = layers[k].slice().sort(function (a, b) { return a.idx - b.idx; });
-      var y0 = (H - list.length * (BH + GY)) / 2 + GY / 2;
-      list.forEach(function (n, i) {
-        n.x = 16 + n.layer * (BW + GX);
-        n.y = y0 + i * (BH + GY);
-      });
+  function topoOrient() {
+    return (CONF && CONF.topo && CONF.topo.orient) === "tb" ? "tb" : "lr";
+  }
+
+  // 节点上的四件事：
+  //   单步合计 = 本步自己这一步的行动耗时（行动 + 茶，不含材料，也不含返还抵扣）
+  //   全链路   = 含所有下游的累计耗时（ICTime 的 unit 本身已是累计值，也就是原来的“合计”）
+  //   单次     = 做一次行动要多久（含材料，累计口径）
+  //   次数     = 这个行动要做几次
+  // 恒等式：全链路 = 单次 × 次数
+  function topoStats(n) {
+    var bd = n.bd, outCount = 1, crafts = n.qty, chain = num(n.chain, n.unit * n.qty);
+    var own = 0;
+    if (bd && (bd.kind === "action" || bd.kind === "alchemy")) {
+      outCount = num(bd.effectiveOutputCount || bd.displayOutputCount, 1) || 1;
+      crafts = outCount > 0 ? n.qty / outCount : n.qty;
+      var perAction = num(bd.actionSeconds, 0) + num(bd.teaSecondsTotal, 0);
+      own = Math.min(perAction * crafts, chain); // 返还/抵扣能把材料吃到负，单步不超过全链路
+    } else {
+      // 强化 / 商店 / 地牢等：扣掉子节点占用，剩下的算本步
+      own = Math.max(0, chain - num(n.kidsSum, 0));
+    }
+    return {
+      total: Math.max(0, own), chain: chain, per: n.unit, count: n.qty,
+      perAction: n.unit * outCount, crafts: crafts, outCount: outCount,
+    };
+  }
+
+  // 同层顺序：按“父节点在上一层的位置”做重心排序（来回扫几遍），
+  // 让同层的兄弟节点挨在一起，减少长距离交叉线
+  function tidyLayers(g, layers, maxLayer) {
+    var parents = {}, children = {};
+    g.edges.forEach(function (e) {
+      (parents[e.to] = parents[e.to] || []).push(e.from);
+      (children[e.from] = children[e.from] || []).push(e.to);
     });
+    var pos = {};
+    for (var l0 = 0; l0 <= maxLayer; l0++) {
+      (layers[l0] || []).forEach(function (n, i) { pos[n.key] = i; });
+    }
+    function score(n, nb, fallback) {
+      var arr = (nb[n.key] || []).map(function (k) { return pos[k]; })
+        .filter(function (v) { return v !== undefined; });
+      if (!arr.length) return fallback;
+      var s = 0;
+      for (var i = 0; i < arr.length; i++) s += arr[i];
+      return s / arr.length;
+    }
+    for (var pass = 0; pass < 4; pass++) {
+      var down = pass % 2 === 0;
+      var nb = down ? parents : children;
+      for (var l = down ? 1 : maxLayer - 1; down ? l <= maxLayer : l >= 1; l += down ? 1 : -1) {
+        var list = layers[l];
+        if (!list || list.length < 2) continue;
+        var cur = {};
+        list.forEach(function (n, i) { cur[n.key] = i; });
+        var sorted = list.slice().sort(function (a, b) {
+          var d = score(a, nb, cur[a.key]) - score(b, nb, cur[b.key]);
+          return Math.abs(d) > 1e-9 ? d : cur[a.key] - cur[b.key];
+        });
+        layers[l] = sorted;
+        sorted.forEach(function (n, i) { pos[n.key] = i; });
+      }
+    }
+  }
+
+  // 画一张图（只出 SVG 字符串 + 元信息）；pre 用于多目标同图时区分节点 key
+  function topoSvgFor(root, pre) {
+    pre = pre || "";
+    var g = topoGraph(root);
+    var orient = topoOrient();
+    var layers = {}, maxLayer = 0, cross = 0;
+    g.nodes.forEach(function (n) { (layers[n.layer] = layers[n.layer] || []).push(n); });
+    Object.keys(layers).forEach(function (k) {
+      maxLayer = Math.max(maxLayer, num(k));
+      cross = Math.max(cross, layers[k].length);
+    });
+    tidyLayers(g, layers, maxLayer);
+
+    var BW = 258, BH = 66;                 // 节点尺寸（要放名称 + 四个数字）
+    var GX = 52, GY = 14;                  // 横向布局：层间距 / 同层间距
+    var GX2 = 36, GV = 52;                 // 纵向布局：同层间距 / 层间距
+    var W, H;
+    if (orient === "lr") {
+      W = 20 + (maxLayer + 1) * BW + maxLayer * GX + 20;
+      H = Math.max(190, cross * (BH + GY) - GY + 48);
+    } else {
+      W = Math.max(600, cross * (BW + GX2) - GX2 + 40);
+      H = 20 + (maxLayer + 1) * BH + maxLayer * GV + 28;
+    }
+
+    // 位置：严格按网格排。同一层的节点共用同一列（横向 x 一致）、从顶部往下依次排；
+    // 纵向视图则是同一层共用同一行、从左侧开始依次排。层内先后顺序由 tidyLayers 决定
+    var PAD_LR = 24, PAD_TB = 24;
+    for (var L = 0; L <= maxLayer; L++) {
+      var list = layers[L];
+      if (!list) continue;
+      if (orient === "lr") {
+        list.forEach(function (n, i) {
+          n.x = 20 + n.layer * (BW + GX);
+          n.y = PAD_LR + i * (BH + GY);
+        });
+      } else {
+        list.forEach(function (n, i) {
+          n.x = PAD_TB + i * (BW + GX2);
+          n.y = 20 + n.layer * (BH + GV);
+        });
+      }
+    }
 
     var svg = [];
+    var mid = "ar" + (++topoSeq);   // 同一页可能有多个拓扑图，箭头 marker 的 id 必须唯一
     svg.push('<svg xmlns="http://www.w3.org/2000/svg" width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '" font-family="inherit">');
-    svg.push('<defs><marker id="ar" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">' +
+    svg.push('<defs><marker id="' + mid + '" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">' +
       '<path d="M0,0 L8,4 L0,8 z" fill="#43536a"/></marker></defs>');
     g.edges.forEach(function (e) {
       var a = null, b = null;
@@ -1379,31 +1617,85 @@
         if (g.nodes[i].key === e.to) b = g.nodes[i];
       }
       if (!a || !b) return;
-      var x1 = a.x + BW, y1 = a.y + BH / 2, x2 = b.x - 6, y2 = b.y + BH / 2;
-      var dx = Math.max(30, Math.abs(x2 - x1) * 0.45);
-      var d = "M" + x1 + "," + y1 + " C" + (x1 + dx) + "," + y1 + " " + (x2 - dx) + "," + y2 + " " + x2 + "," + y2;
-      svg.push('<path class="te" data-a="' + esc(e.from) + '" data-b="' + esc(e.to) +
-        '" d="' + d + '" fill="none" stroke="#3a4859" stroke-width="1.2" marker-end="url(#ar)"/>');
+      var d;
+      if (orient === "lr") {
+        var x1 = a.x + BW, y1 = a.y + BH / 2, x2 = b.x - 6, y2 = b.y + BH / 2;
+        var dx = Math.max(30, Math.abs(x2 - x1) * 0.45);
+        d = "M" + x1 + "," + y1 + " C" + (x1 + dx) + "," + y1 + " " + (x2 - dx) + "," + y2 + " " + x2 + "," + y2;
+      } else {
+        var cx1 = a.x + BW / 2, cy1 = a.y + BH, cx2 = b.x + BW / 2, cy2 = b.y - 6;
+        var dy = Math.max(24, Math.abs(cy2 - cy1) * 0.5);
+        d = "M" + cx1 + "," + cy1 + " C" + cx1 + "," + (cy1 + dy) + " " + cx2 + "," + (cy2 - dy) + " " + cx2 + "," + cy2;
+      }
+      svg.push('<path class="te" data-a="' + esc(pre + e.from) + '" data-b="' + esc(pre + e.to) +
+        '" d="' + d + '" fill="none" stroke="#3a4859" stroke-width="1.2" marker-end="url(#' + mid + ')"/>');
     });
+
+    var COLS = 4;
+    var colW = (BW - 26) / COLS;
+    var colX = [0, 1, 2, 3].map(function (i) { return 13 + i * colW; });
     g.nodes.forEach(function (n) {
-      var c = color[n.key];
-      var nm = n.name.length > 13 ? n.name.slice(0, 12) + "…" : n.name;
-      var sub = (n.unit > 0 ? fmtDur(n.unit) + " /件" : "无时间路径") + " · ×" + fmtNum(n.qty, 2);
-      var tip = n.name + "\n单件 " + fmtDur(n.unit) + " · 需求 ×" + fmtNum(n.qty, 2) +
-        "\n合计 " + fmtDur(n.unit * n.qty) + "\n来源 " + (KIND_ZH[n.bd && n.bd.kind] || "配方");
-      svg.push('<g class="tn" data-k="' + esc(n.key) + '">');
+      var c = topoColor(n.key);
+      var nm = n.name.length > 15 ? n.name.slice(0, 14) + "…" : n.name;
+      var st = topoStats(n);
+      var outNote = "";
+      if (n.bd && (n.bd.kind === "action" || n.bd.kind === "alchemy") && Math.abs(st.outCount - 1) > 1e-9) {
+        outNote = "，每次产出 " + fmtNum(st.outCount, 2) + " 件 = 基础 " +
+          fmtNum(num(n.bd.displayOutputCount, 1), 2) + " × 效率倍率 " +
+          fmtNum(1 + num(n.bd.efficiencyFraction, 0), 3);
+      }
+      var tip = n.name +
+        "\n单步合计 " + fmtDur(st.total) + "（本步行动耗时：行动 + 茶，不含材料）" +
+        "\n全链路 " + fmtDur(st.chain) + "（本步 + 下面所有子节点，已扣返还）" +
+        "\n单次 " + fmtDur(st.perAction) + "（一次行动，含材料" + outNote + "）" +
+        "\n次数 " + fmtNum(st.crafts, 2) + " 次（要做几次这个行动）" +
+        "\n需求 " + fmtNum(st.count, 2) + " 件 · 单件 " + fmtDur(st.per) +
+        "\n来源 " + (KIND_ZH[n.bd && n.bd.kind] || "配方");
+      svg.push('<g class="tn" data-k="' + esc(pre + n.key) + '">');
       svg.push('<title>' + esc(tip) + '</title>');
-      svg.push('<rect x="' + n.x + '" y="' + n.y + '" width="' + BW + '" height="' + BH + '" rx="8" fill="#121a23" stroke="' + c + '" stroke-opacity=".55"/>');
-      svg.push('<rect x="' + n.x + '" y="' + (n.y + 6) + '" width="3" height="' + (BH - 12) + '" rx="1.5" fill="' + c + '"/>');
-      svg.push('<text x="' + (n.x + 12) + '" y="' + (n.y + 20) + '" fill="#e6edf3" font-size="11.5" font-weight="600">' + esc(nm) + '</text>');
-      svg.push('<text x="' + (n.x + 12) + '" y="' + (n.y + 36) + '" fill="#8b98a5" font-size="10.5">' + esc(sub) + '</text>');
+      svg.push('<rect x="' + n.x + '" y="' + n.y + '" width="' + BW + '" height="' + BH + '" rx="9" fill="#121a23" stroke="' + c + '" stroke-opacity=".55"/>');
+      svg.push('<rect x="' + n.x + '" y="' + (n.y + 7) + '" width="3" height="' + (BH - 14) + '" rx="1.5" fill="' + c + '"/>');
+      svg.push('<text x="' + (n.x + 13) + '" y="' + (n.y + 20) + '" fill="#e6edf3" font-size="11.5" font-weight="600">' + esc(nm) + '</text>');
+      svg.push('<line x1="' + (n.x + 12) + '" y1="' + (n.y + 28) + '" x2="' + (n.x + BW - 10) + '" y2="' + (n.y + 28) + '" stroke="#243040" stroke-width="1"/>');
+      var labels = ["全链路", "单次", "次数", "单步合计"];
+      var vals = [st.chain > 0 ? fmtDur(st.chain) : "—",
+        st.perAction > 0 ? fmtDur(st.perAction) : "—",
+        fmtNum(st.crafts, st.crafts >= 100 ? 0 : 2) + " 次",
+        n.unit > 0 ? fmtDur(st.total) : "—"];
+      var vcolors = ["#f0d9a8", "#a9b6c4", "#a9b6c4", "#a9b6c4"];
+      for (var ci = 0; ci < COLS; ci++) {
+        var cx = n.x + colX[ci];
+        svg.push('<text x="' + cx + '" y="' + (n.y + 42) + '" fill="#6f7d8c" font-size="9.5">' + labels[ci] + '</text>');
+        svg.push('<text x="' + cx + '" y="' + (n.y + 57) + '" fill="' + vcolors[ci] + '" font-size="10.5" font-weight="600">' + esc(vals[ci]) + '</text>');
+      }
       svg.push('</g>');
     });
     svg.push('</svg>');
+    return {
+      html: svg.join(""), g: g, w: W, h: H, maxLayer: maxLayer,
+      edges: g.edges.map(function (e) { return { from: pre + e.from, to: pre + e.to }; }),
+    };
+  }
 
-    var wrap = el("div", "topo-wrap");
-    wrap.innerHTML = svg.join("");
+  function topoBarEl(orient) {
+    var bar = el("div", "topo-bar");
+    bar.appendChild(el("span", "topo-dir", orient === "lr" ? "加工方向：左 → 右" : "加工方向：上 → 下"));
+    var seg = el("div", "seg topo-seg");
+    [["lr", "横向"], ["tb", "纵向"]].forEach(function (o) {
+      var btn = el("button", o[0] === orient ? "on" : "", o[1]);
+      btn.addEventListener("click", function () {
+        CONF.topo = CONF.topo || {};
+        CONF.topo.orient = o[0];
+        saveConf();
+        rerenderResults();
+      });
+      seg.appendChild(btn);
+    });
+    bar.appendChild(seg);
+    return bar;
+  }
 
+  function topoLegendEl() {
     var legend = el("div", "topo-legend");
     [["#f2b544", "强化成本项 / 目标"], ["#2dd4bf", "合成 · 采集"], ["#c084fc", "其它来源（地牢/商店/炼金等）"],
       ["#5b6875", "基础材料"], ["#f2737a", "强化目标"]].forEach(function (p) {
@@ -1414,23 +1706,79 @@
       s.appendChild(document.createTextNode(p[1]));
       legend.appendChild(s);
     });
-    var note = el("div", "topo-note",
-      "节点数 " + g.nodes.length + " · 层数 " + (maxLayer + 1) + " · 悬停节点可高亮它与上下游" +
-      (g.truncated ? " · 链路过长，第 " + MAXD_LABEL + " 层之后已省略（切回「合成链树」可逐层展开）" : ""));
-    if (g.nodes.length <= 1) {
-      note.textContent = "该目标的来源没有可展开的配方层级（来源：" +
-        (KIND_ZH[(root.bd && root.bd.kind) || "raw"] || "基础材料") + "），所以拓扑图只有一个节点。";
-    }
+    return legend;
+  }
 
+  function topoBoxEl(svgHtml, edges, noteText, orient) {
+    var wrap = el("div", "topo-wrap");
+    wrap.innerHTML = svgHtml;
     var box = el("div", "topo-box");
+    box.appendChild(topoBarEl(orient));
     box.appendChild(wrap);
-    box.appendChild(note);
-    box.appendChild(legend);
-    bindTopoHover(wrap, g);
+    box.appendChild(el("div", "topo-note", noteText));
+    box.appendChild(topoLegendEl());
+    bindTopoHover(wrap, { edges: edges });
     return box;
   }
 
+  function buildTopo(root) {
+    var orient = topoOrient();
+    var one = topoSvgFor(root, "");
+    var note = "节点数 " + one.g.nodes.length + " · 层数 " + (one.maxLayer + 1) +
+      " · 每个节点：全链路（本步 + 所有下游，已扣返还）/ 单次（一次行动，含材料）/ 次数（要做几次）/ 单步合计（本步行动耗时，不含材料）" +
+      " · 全链路 = 单次 × 次数 · 悬停可看每次产出与上下游高亮" +
+      (one.g.truncated ? " · 链路过长，第 " + MAXD_LABEL + " 层之后已省略（切回「合成链树」可逐层展开）" : "");
+    if (one.g.nodes.length <= 1) {
+      note = "该目标的来源没有可展开的配方层级（来源：" +
+        (KIND_ZH[(root.bd && root.bd.kind) || "raw"] || "基础材料") + "），所以拓扑图只有一个节点。";
+    }
+    return topoBoxEl(one.html, one.edges, note, orient);
+  }
+
+  // 多目标合一张图：每个目标一段，横向视图自上而下排、纵向视图自左向右排
+  function buildTopoMulti(results) {
+    var orient = topoOrient();
+    var bands = [], acc = 0, W = 0, H = 0, nodes = 0, edges = [], truncated = false;
+    results.forEach(function (r, i) {
+      var one = topoSvgFor(r.tree, "t" + i + "@");
+      nodes += one.g.nodes.length;
+      edges = edges.concat(one.edges);
+      truncated = truncated || one.g.truncated;
+      bands.push({
+        one: one, prefix: "t" + i + "@",
+        label: "目标 " + (i + 1) + " · " + r.tree.name + " ×" + fmtNum(r.tree.qty, 2) +
+          (r.enh > 0 ? "（+" + r.enh + "）" : "") + " · 全链路合计 " + fmtDur(r.tree.total),
+      });
+    });
+    var GAP = 24, HEAD = 30;
+    if (orient === "lr") {
+      bands.forEach(function (b) { b.ox = 0; b.oy = acc + HEAD; acc += HEAD + b.one.h + GAP; W = Math.max(W, b.one.w); });
+      H = Math.max(220, acc - GAP + 8);
+    } else {
+      bands.forEach(function (b) { b.ox = acc; b.oy = HEAD; acc += b.one.w + 56; H = Math.max(H, HEAD + b.one.h); });
+      W = Math.max(600, acc - 56 + 8);
+    }
+    var out = [];
+    out.push('<svg xmlns="http://www.w3.org/2000/svg" width="' + W + '" height="' + H +
+      '" viewBox="0 0 ' + W + ' ' + H + '" font-family="inherit">');
+    bands.forEach(function (b) {
+      out.push('<rect x="' + (b.ox + 1) + '" y="' + (b.oy - HEAD + 2) + '" width="' + Math.max(300, b.one.w - 2) +
+        '" height="' + (b.one.h + HEAD - 6) + '" rx="10" fill="#0c131b" stroke="#1a2530" stroke-width="1"/>');
+      out.push('<text x="' + (b.ox + 12) + '" y="' + (b.oy - 11) + '" fill="#9fb2c4" font-size="11.5" font-weight="600">' +
+        esc(b.label) + '</text>');
+      out.push('<g transform="translate(' + b.ox + ',' + b.oy + ')">' +
+        b.one.html.replace(/^<svg[^>]*>/, "").replace(/<\/svg>$/, "") + '</g>');
+    });
+    out.push('</svg>');
+    var note = results.length + " 个目标画在一张图里 · 共 " + nodes + " 个节点" +
+      (orient === "lr" ? " · 每个目标一段，自上而下" : " · 每个目标一段，自左向右") +
+      " · 每个节点：全链路 / 单次 / 次数 / 单步合计 · 悬停高亮该目标的上下游（跨目标不连线）" +
+      (truncated ? " · 链路过长，第 " + MAXD_LABEL + " 层之后已省略" : "");
+    return topoBoxEl(out.join(""), edges, note, orient);
+  }
+
   var MAXD_LABEL = 7;
+  var topoSeq = 0;
 
   function bindTopoHover(wrap, g) {
     var nodeEls = {}, edgeEls = wrap.querySelectorAll("path.te");
@@ -1508,6 +1856,7 @@
         var data = JSON.parse(reader.result);
         if (!data.itemDetailMap || !data.actionDetailMap) throw new Error("缺少 itemDetailMap / actionDetailMap");
         CLIENT = data;
+        importedData = true;
         primeClientData(CLIENT);
         buildIndexes();
         renderGlobal(); renderRole(); renderTimeCalc(); recalc();
@@ -1539,7 +1888,7 @@
       status.textContent = "正在解压内置游戏数据…";
       CLIENT = await inflateClient();
       CONF = loadConf();
-      viewMode = CONF.view === "topo" ? "topo" : "tree";
+      viewMode = CONF.view === "tree" ? "tree" : "topo";
       syncViewSeg();
       localStorage.setItem("i18nextLng", "zh-CN");
       status.textContent = "正在启动 ICTime 计算内核…";
@@ -1584,6 +1933,16 @@
       if (e.target.files && e.target.files[0]) importClientFile(e.target.files[0]);
       e.target.value = "";
     });
+    var dsel = $("#dataSrc");
+    if (dsel) {
+      dsel.value = dataSrc();
+      dsel.addEventListener("change", function () {
+        try { localStorage.setItem("mwi_data_src", dsel.value); } catch (e) {}
+        var url = location.href;
+        if (/[?&]src=(test|live)/.test(url)) location.href = url.replace(/([?&])src=(test|live)/, "$1src=" + dsel.value);
+        else location.reload();
+      });
+    }
     $("#btnExpandAll").addEventListener("click", function () { setAllExpanded(true); });
     $("#btnCollapseAll").addEventListener("click", function () { setAllExpanded(false); });
     $("#btnHelp").addEventListener("click", function () { $("#helpModal").classList.add("on"); });
