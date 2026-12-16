@@ -1036,7 +1036,8 @@
 
     // 多目标 + 拓扑视图：所有目标画在同一张图里（一张图一段）
     var multiTopo = viewMode === "topo" && run.results.length > 1;
-    if (multiTopo) {
+    var multiSvg = multiTopo ? buildTopoMulti(run.results) : null;
+    if (multiSvg) {
       var gp = el("div", "panel");
       var gh = el("div", "panel-head");
       var gt = el("div", "", "");
@@ -1045,7 +1046,7 @@
       gh.appendChild(gt);
       gp.appendChild(gh);
       var gb = el("div", "panel-body");
-      gb.appendChild(buildTopoMulti(run.results));
+      gb.appendChild(multiSvg);
       gp.appendChild(gb);
       box.appendChild(gp);
     }
@@ -1074,8 +1075,8 @@
     head.appendChild(title);
     var right = el("div", "head-right");
     if (r.enh > 0) right.appendChild(el("span", "chip enh", "强化 +" + r.enh));
-    right.appendChild(el("span", "chip", "单件 " + fmtDur(r.tree.unit)));
-    right.appendChild(el("span", "chip", "合计 " + fmtDur(r.tree.total)));
+    right.appendChild(el("span", "chip", "单件 " + (r.tree.unit > 0 ? fmtDur(r.tree.unit) : "—")));
+    right.appendChild(el("span", "chip", "合计 " + (r.tree.unit > 0 ? fmtDur(r.tree.total) : "—")));
     head.appendChild(right);
     card.appendChild(head);
 
@@ -1087,6 +1088,18 @@
       var msg = r.enh > 0
         ? "ICTime 没有给出「" + r.tree.name + "」的强化方案" + (why ? "：" + why : "（缺少本体或材料的时间路径）")
         : "ICTime 没有给出这件物品的时间路径（可能是战斗掉落 / 精华 / 无配方物品）" + (why ? "：" + why : "");
+      // 有配方却算不出时间：多半是某个原料本身没有时间来源（宝箱 / 星座 / 战斗掉落）
+      var tbd = r.tree.bd;
+      if (r.known !== false && r.enh <= 0 && tbd && (tbd.kind === "action" || tbd.kind === "alchemy")) {
+        var miss = [];
+        (tbd.inputs || []).forEach(function (inp) {
+          if (!(inp.secondsPerItem > 0)) miss.push(itemName(inp.itemHrid, last(inp.itemHrid)));
+        });
+        msg = "「" + r.tree.name + "」有配方，但 ICTime 算不出完整耗时：原料"
+          + (miss.length ? "「" + miss.join("」「") + "」" : "")
+          + "没有时间来源（通常来自宝箱 / 星座 / 战斗掉落，无法估时）。";
+        hint = "";
+      }
       if (r.known === false) { msg = why; hint = ""; }
       if (r.enh > 0) {
         var det = (CLIENT.itemDetailMap || {})[r.tree.hrid] || {};
@@ -1109,8 +1122,8 @@
       body.appendChild(shareBar(r.share.entries, r.share.totalSeconds));
     }
 
-    if (skipTopo) {
-      // 拓扑已经合并到上面那张总图里了
+    if (skipTopo || !(r.tree.unit > 0)) {
+      // 拓扑已经合并到上面那张总图里了；或者这件物品压根没有时间路径（上面已有说明）
     } else if (viewMode === "topo") {
       body.appendChild(secTitle("合成链拓扑（同一物品合并 · 加工方向 " +
         (topoOrient() === "lr" ? "左 → 右" : "上 → 下") + " · 悬停高亮上下游）"));
@@ -1738,8 +1751,10 @@
   // 多目标合一张图：每个目标一段，横向视图自上而下排、纵向视图自左向右排
   function buildTopoMulti(results) {
     var orient = topoOrient();
-    var bands = [], acc = 0, W = 0, H = 0, nodes = 0, edges = [], truncated = false;
+    var bands = [], acc = 0, W = 0, H = 0, nodes = 0, edges = [], truncated = false, skipped = [];
     results.forEach(function (r, i) {
+      // 没有时间路径的目标（战斗掉落 / 缺原料时间）不占图位，由下方卡片单独说明
+      if (!(r.tree.unit > 0)) { skipped.push(i + 1); return; }
       var one = topoSvgFor(r.tree, "t" + i + "@");
       nodes += one.g.nodes.length;
       edges = edges.concat(one.edges);
@@ -1751,6 +1766,7 @@
       });
     });
     var GAP = 24, HEAD = 30;
+    if (!bands.length) return null;
     if (orient === "lr") {
       bands.forEach(function (b) { b.ox = 0; b.oy = acc + HEAD; acc += HEAD + b.one.h + GAP; W = Math.max(W, b.one.w); });
       H = Math.max(220, acc - GAP + 8);
@@ -1770,9 +1786,10 @@
         b.one.html.replace(/^<svg[^>]*>/, "").replace(/<\/svg>$/, "") + '</g>');
     });
     out.push('</svg>');
-    var note = results.length + " 个目标画在一张图里 · 共 " + nodes + " 个节点" +
+    var note = bands.length + " 个目标画在一张图里 · 共 " + nodes + " 个节点" +
       (orient === "lr" ? " · 每个目标一段，自上而下" : " · 每个目标一段，自左向右") +
       " · 每个节点：全链路 / 单次 / 次数 / 单步合计 · 悬停高亮该目标的上下游（跨目标不连线）" +
+      (skipped.length ? " · 目标 " + skipped.join("、") + " 没有时间路径，未画图（见下方卡片）" : "") +
       (truncated ? " · 链路过长，第 " + MAXD_LABEL + " 层之后已省略" : "");
     return topoBoxEl(out.join(""), edges, note, orient);
   }
