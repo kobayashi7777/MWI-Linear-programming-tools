@@ -1,0 +1,107 @@
+/* ===== 生产链可视化专用样式（在原有面板风格上扩展） ===== */
+.layout{grid-template-columns:392px minmax(0,1fr)}
+@media(max-width:1180px){.layout{grid-template-columns:1fr}}
+.left-col{display:flex;flex-direction:column;min-width:0}
+.right-col{display:flex;flex-direction:column;min-width:0}
+.head-right{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.head-right .chip{background:#101820;border-color:#26303c}
+.lvl-row{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--dim2);margin-bottom:5px}
+.lvl-row .bn{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dim)}
+.lvl-row input{width:52px;text-align:center;font-size:11.5px;flex:none}
+.buff-cols{display:grid;grid-template-columns:1fr;gap:2px}
+.sub-title{font-size:11px;color:var(--dim2);margin:10px 0 6px;letter-spacing:.5px}
+.sub-title:first-child{margin-top:0}
+#bootBanner{margin:0 0 12px}
+#statLine{font-size:11px;color:var(--dim2);padding:8px 14px;border-bottom:1px solid var(--line);background:#101820}
+.summary{padding:14px;border-bottom:1px solid var(--line)}
+/* ---- 时间占比 ---- */
+.share{margin:2px 0 4px}
+.share-bar{display:flex;height:12px;border-radius:7px;overflow:hidden;background:#0f151c;border:1px solid #1c2530}
+.share-bar i{display:block;height:100%}
+.share-legend{display:flex;flex-wrap:wrap;gap:10px;margin-top:7px;font-size:11px;color:var(--dim)}
+.share-item{display:inline-flex;align-items:center;gap:5px}
+.share-item i{width:9px;height:9px;border-radius:3px;display:inline-block}
+/* ---- 合成链树 ---- */
+.tree{font-variant-numeric:tabular-nums}
+.tnode{position:relative}
+.tchildren{margin-left:11px;padding-left:11px;border-left:1px dashed #26303c}
+.tline{display:flex;align-items:center;gap:7px;padding:4px 2px;border-radius:6px;font-size:12.5px}
+.tline:hover{background:#131b24}
+.caret{width:18px;height:18px;flex:none;padding:0;border:none;background:transparent;color:var(--dim2);font-size:11px;line-height:1;display:grid;place-items:center}
+.caret:hover{color:var(--amber)}
+.caret.empty{opacity:.35;cursor:default}
+.tname{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:270px}
+.tnode .sk{flex:none}
+.tnode .sk.kind{color:var(--dim2);border-style:dashed}
+.tqty{color:var(--dim);font-size:11.5px;flex:none;min-width:74px;text-align:right}
+.tunit{color:var(--teal);font-size:11.5px;flex:none;min-width:76px;text-align:right}
+.ttot{color:var(--amber);font-size:12px;font-weight:600;flex:none;min-width:74px;text-align:right}
+.tpct{color:var(--dim2);font-size:10.5px;flex:none;min-width:38px;text-align:right}
+.tbar{display:flex;height:5px;margin:0 0 2px 25px;border-radius:3px;overflow:hidden;background:#0f151c;max-width:520px}
+.tbar i{display:block;height:100%}
+.tbar i.action{background:linear-gradient(90deg,#f2b544,#dd9b25)}
+.tbar i.material{background:linear-gradient(90deg,#2dd4bf,#159f8f)}
+.tbar i.tea{background:linear-gradient(90deg,#5aa7f7,#3a7fd0)}
+.tdetail{margin:0 0 6px 25px}
+.tfact{font-size:11.5px;color:var(--dim2);line-height:1.7}
+.tfact-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:3px 14px;font-size:11.5px;color:var(--dim2);
+  margin:4px 0 4px;padding:7px 10px;background:#101820;border:1px solid #1c2530;border-radius:8px;max-width:640px}
+.tfact-grid b{color:var(--txt);font-weight:600}
+.tea-chips{display:flex;flex-wrap:wrap;gap:5px;align-items:center;margin:3px 0;font-size:11px}
+.tea-chips .chip{font-size:10.5px;padding:1px 7px;margin:0}
+/* ---- 视图切换 ---- */
+.seg{display:inline-flex;border:1px solid #26303c;border-radius:8px;overflow:hidden;background:#101820}
+.seg button{border:none;background:transparent;color:var(--dim2);font-size:11.5px;padding:4px 11px;font-family:inherit;cursor:pointer}
+.seg button:hover{color:var(--txt)}
+.seg button.on{background:#f2b544;color:#10161d;font-weight:600}
+/* ---- 强化明细表 ---- */
+.eh-table{width:100%;max-width:660px;border-collapse:collapse;font-size:11.5px;color:var(--dim2);
+  margin:4px 0 4px;background:#101820;border:1px solid #1c2530;border-radius:8px;overflow:hidden}
+.eh-table td{padding:3px 10px;border-bottom:1px solid #18212b}
+.eh-table tr:last-child td{border-bottom:none}
+.eh-table td.v{text-align:right;color:var(--txt);font-weight:600;font-variant-numeric:tabular-nums}
+.eh-table td.sub{padding-left:20px;color:#6f7d8b}
+/* ---- 目标行（数量 / 强化等级） ---- */
+.tgt-row input.qty{width:54px;padding:6px 4px}
+.tgt-row input.enh{width:50px;padding:6px 4px;text-align:center;border-color:#2c3744}
+.tgt-row input.enh:focus{border-color:rgba(242,115,122,.6)}
+.head-right .chip.enh{background:rgba(242,115,122,.12);border-color:rgba(242,115,122,.45);color:#ffb3b7}
+/* ---- 合成链树：强化配色 ---- */
+.tbar i.base{background:linear-gradient(90deg,#5aa7f7,#3a7fd0)}
+.tbar i.attempt{background:linear-gradient(90deg,#f2737a,#cf4c55)}
+.tbar i.protect{background:linear-gradient(90deg,#f2b544,#dd9b25)}
+/* ---- 合成链拓扑图 ---- */
+.topo-box{margin:4px 0 2px}
+.topo-wrap{overflow:auto;border:1px solid #1c2530;border-radius:10px;background:#0a1017;padding:6px}
+.topo-wrap svg{display:block}
+.topo-wrap g.tn{cursor:default}
+.topo-wrap g.tn:hover rect{filter:brightness(1.18)}
+.topo-note{font-size:11px;color:var(--dim2);margin:6px 0 2px}
+.topo-legend{display:flex;flex-wrap:wrap;gap:12px;font-size:11px;color:var(--dim)}
+.topo-legend i{width:9px;height:9px;border-radius:3px;display:inline-block;margin-right:5px}
+/* ---- 其它 ---- */
+.toast{position:fixed;left:50%;bottom:28px;transform:translate(-50%,20px);background:#1b232d;border:1px solid var(--line);
+  color:var(--txt);padding:9px 16px;border-radius:10px;font-size:12.5px;opacity:0;pointer-events:none;transition:.2s;z-index:300}
+.toast.on{opacity:1;transform:translate(-50%,0)}
+.toast.err{border-color:rgba(242,115,122,.5);color:#ffb3b7}
+.help-body{font-size:12px;color:var(--dim);line-height:1.9;max-height:60vh;overflow:auto}
+.help-body h4{color:var(--amber);font-size:12.5px;margin:12px 0 4px}
+.help-body code{background:#0f151c;border:1px solid var(--line);border-radius:5px;padding:1px 5px;font-size:11.5px;color:var(--teal)}
+.help-body ul{margin:4px 0 4px 18px}
+.mini-table{width:100%;border-collapse:collapse;font-size:11.5px;margin:4px 0}
+.mini-table td{padding:2px 6px;border-bottom:1px solid #1d262f}
+/* ---- 地牢与迷宫 ---- */
+.hint-line{font-size:11px;color:var(--dim2);line-height:1.6;margin-bottom:2px}
+.tc-item{padding:5px 0;border-bottom:1px dashed #1d262f}
+.tc-item:first-child{padding-top:0}
+.tc-item:last-child{border-bottom:none;padding-bottom:0}
+.tc-name{display:block;font-size:11.5px;color:var(--dim);margin-bottom:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tc-nums{display:flex;gap:9px;flex-wrap:wrap;align-items:center}
+.num-box{display:inline-flex;align-items:center;gap:4px;flex:none;font-size:11px;color:var(--dim2)}
+.num-box span{order:-1}
+.num-box input{width:46px;text-align:center;font-size:11.5px;padding:3px 4px}
+#fragGrid{display:grid;grid-template-columns:1fr 1fr;gap:4px 10px}
+.frag-box{justify-content:space-between;width:100%}
+.frag-box span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dim)}
+.frag-box input{width:48px}
+.row-btns{display:flex;justify-content:flex-end;margin-top:8px}
